@@ -35,9 +35,9 @@ export const Route = createFileRoute("/_authenticated/admin-config")({
           <ShieldAlert className="mx-auto h-10 w-10" style={{ color: "#FFD76A" }} />
           <h2 className="mt-3 font-display text-xl gold-shimmer">Access restricted</h2>
           <p className="mt-2 text-sm text-emerald-100/60">
-            {error.message === "Forbidden"
+            {error instanceof Error && error.message === "Forbidden"
               ? "This area is reserved for IDPI administrators."
-              : error.message}
+              : error instanceof Error ? error.message : "Something went wrong."}
           </p>
         </div>
       </NeonCard>
