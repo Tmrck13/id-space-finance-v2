@@ -135,16 +135,22 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
   const doAuthenticate = useCallback(async (sdk: PiSDK) => {
     setStatus("authenticating"); setError(null);
     try {
+    // Incomplete payments are resumed only after the signed-in session is
+    // adopted, so the backend can verify the payment belongs to this user.
+    let pendingPayment: unknown = null;
     const result = await sdk.authenticate(["username", "payments"], (payment) => {
-      // Resume incomplete payment via backend.
-      void fetch("/api/public/pi/incomplete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payment),
-      }).catch(() => { /* ignore */ });
+      pendingPayment = payment;
     });
       if (!result?.accessToken) throw new Error("Authentication cancelled");
       const validated = await validateOnBackend(result.accessToken);
+      if (pendingPayment) {
+        const p = pendingPayment as { identifier?: string; transaction?: { txid: string } | null };
+        if (p.identifier) {
+          void import("./pi-payments").then(({ resumeIncompletePayment }) =>
+            resumeIncompletePayment(p as Parameters<typeof resumeIncompletePayment>[0]),
+          ).catch(() => { /* ignore */ });
+        }
+      }
       const persisted: Persisted = {
         user: validated, accessToken: result.accessToken,
         validatedAt: new Date().toISOString(),

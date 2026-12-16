@@ -114,6 +114,7 @@ export async function reconcilePiPayments(
         }
         const result = await settlePiPayment({
           paymentId,
+          ownerUserId: row.user_id,
           txid,
           status: "completed",
           idpointsReward: product?.reward.idpoints,

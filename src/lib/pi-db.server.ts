@@ -56,7 +56,8 @@ export async function recordPiAuthSession(params: {
 /** Insert/refresh a Pi payment row at approval time. */
 export async function recordPiPayment(params: {
   paymentId: string;
-  piUid: string;
+  /** Verified account id of the payer — never taken from request input. */
+  userId: string;
   productId: string;
   amountPi: number;
   memo?: string;
@@ -65,8 +66,14 @@ export async function recordPiPayment(params: {
   txid?: string;
 }): Promise<void> {
   try {
-    const userId = await findUserIdByPiUid(params.piUid);
-    if (!userId) return; // Pi-only session with no linked account yet
+    const userId = params.userId;
+    // Never re-assign an existing payment to a different account.
+    const { data: existing } = await supabaseAdmin
+      .from("transactions")
+      .select("user_id")
+      .eq("payment_id", params.paymentId)
+      .maybeSingle();
+    if (existing && existing.user_id !== userId) return;
     await supabaseAdmin.from("transactions").upsert(
       {
         payment_id: params.paymentId,
@@ -149,6 +156,8 @@ export async function grantEntitlement(params: {
  */
 export async function settlePiPayment(params: {
   paymentId: string;
+  /** Account that owns the payment; the update is scoped to this owner. */
+  ownerUserId: string;
   txid: string;
   status: "completed" | "cancelled" | "expired" | "error";
   idpointsReward?: number;
@@ -169,6 +178,7 @@ export async function settlePiPayment(params: {
         last_error: null,
       })
       .eq("payment_id", params.paymentId)
+      .eq("user_id", params.ownerUserId)
       .select("id, user_id, ledger_id, status")
       .maybeSingle();
 
@@ -237,7 +247,8 @@ export async function settlePiPayment(params: {
           last_error: err instanceof Error ? err.message : "settle failed",
           updated_at: new Date().toISOString(),
         })
-        .eq("payment_id", params.paymentId);
+        .eq("payment_id", params.paymentId)
+        .eq("user_id", params.ownerUserId);
     } catch { /* ignore */ }
     return { settled: false, credited: false };
   }

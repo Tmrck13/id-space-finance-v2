@@ -1,22 +1,39 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { timingSafeEqual } from "crypto";
+import { verifyBearer } from "@/lib/request-auth.server";
+
+function secretMatches(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 /**
  * POST /api/public/pi/reconcile
  *
- * Scheduled reconciliation sweep for open Pi payments. Called by pg_cron with
- * the project's publishable key in the `apikey` header; unauthenticated
- * callers are rejected. Returns only aggregate counters — no user data.
+ * Reconciliation sweep for open Pi payments. Allowed callers:
+ *  - a signed-in admin (Authorization: Bearer <session token>), or
+ *  - a scheduler presenting the private `PI_RECONCILE_SECRET` in the
+ *    `x-reconcile-secret` header (only when that secret is configured).
+ * The public client key is NOT accepted. Returns only aggregate counters.
  */
 export const Route = createFileRoute("/api/public/pi/reconcile")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apiKey =
-          request.headers.get("apikey") ??
-          request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ??
-          "";
-        const expected = process.env["SUPABASE_PUBLISHABLE_KEY"] ?? "";
-        if (!expected || apiKey !== expected) {
+        let allowed = false;
+        const cronSecret = process.env["PI_RECONCILE_SECRET"] ?? "";
+        const given = request.headers.get("x-reconcile-secret") ?? "";
+        if (cronSecret.length >= 32 && given && secretMatches(given, cronSecret)) {
+          allowed = true;
+        } else {
+          const caller = await verifyBearer(request);
+          if (caller) {
+            const { data } = await caller.supabase.rpc("is_admin");
+            allowed = data === true;
+          }
+        }
+        if (!allowed) {
           return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
         }
 
@@ -31,9 +48,8 @@ export const Route = createFileRoute("/api/public/pi/reconcile")({
             failed: result.failed,
           });
         } catch (err) {
-          const message = err instanceof Error ? err.message : "Reconciliation failed";
           console.error("[pi-reconcile] sweep failed", err);
-          return Response.json({ ok: false, error: message }, { status: 500 });
+          return Response.json({ ok: false, error: "Reconciliation failed" }, { status: 500 });
         }
       },
     },

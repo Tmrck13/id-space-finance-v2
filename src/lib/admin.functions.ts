@@ -454,6 +454,7 @@ export const adminListPayments = createServerFn({ method: "GET" })
   )
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase);
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
     const db = await admin();
 
     let q = db
@@ -477,7 +478,10 @@ export const adminListPayments = createServerFn({ method: "GET" })
       userIds.length
         ? db.from("profiles").select("id, username, email").in("id", userIds)
         : Promise.resolve({ data: [] as Array<{ id: string; username: string | null; email: string | null }> }),
-      db.from("reconciliation_runs").select("*").order("started_at", { ascending: false }).limit(10),
+      // Reconciliation records are admin-only (matches the table's access rule).
+      isAdmin === true
+        ? db.from("reconciliation_runs").select("*").order("started_at", { ascending: false }).limit(10)
+        : Promise.resolve({ data: [] as never[] }),
       db
         .from("pi_payment_events")
         .select("id, payment_id, event, status, source, created_at")
@@ -508,7 +512,11 @@ export const adminMarketplaceOverview = createServerFn({ method: "GET" })
         .limit(60),
       db.from("profiles").select("id, username, email"),
     ]);
-    const names = new Map((profiles.data ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]));
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
+    // Email addresses are shown to admins only; moderators see usernames/ids.
+    const names = new Map(
+      (profiles.data ?? []).map((p) => [p.id, p.username ?? (isAdmin === true ? p.email : null) ?? p.id]),
+    );
     return {
       orders: (entitlements.data ?? []).map((e) => ({ ...e, owner: names.get(e.user_id) ?? e.user_id })),
     };
@@ -518,6 +526,7 @@ export const adminRewardsOverview = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertStaff(context.supabase);
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
     const db = await admin();
     const [rewards, checkins, profiles] = await Promise.all([
       db
@@ -525,11 +534,14 @@ export const adminRewardsOverview = createServerFn({ method: "GET" })
         .select("id, user_id, reward_type, amount, source, created_at")
         .order("created_at", { ascending: false })
         .limit(60),
-      db
-        .from("daily_checkin")
-        .select("id, user_id, checkin_date, streak, reward_currency, reward_amount")
-        .order("checkin_date", { ascending: false })
-        .limit(30),
+      // Members' check-in history is admin-only (matches the table's access rule).
+      isAdmin === true
+        ? db
+            .from("daily_checkin")
+            .select("id, user_id, checkin_date, streak, reward_currency, reward_amount")
+            .order("checkin_date", { ascending: false })
+            .limit(30)
+        : Promise.resolve({ data: [] as Array<{ id: string; user_id: string; checkin_date: string; streak: number; reward_currency: string; reward_amount: number }> }),
       db.from("profiles").select("id, username, email"),
     ]);
     const names = new Map((profiles.data ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]));
@@ -543,10 +555,14 @@ export const adminListMissions = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertStaff(context.supabase);
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
     const db = await admin();
     const [missions, progress] = await Promise.all([
       db.from("missions").select("*").order("order_number"),
-      db.from("user_missions").select("mission_id, completed_at, claimed_at"),
+      // Members' mission progress is admin-only; moderators manage missions only.
+      isAdmin === true
+        ? db.from("user_missions").select("mission_id, completed_at, claimed_at")
+        : Promise.resolve({ data: [] as Array<{ mission_id: string; completed_at: string | null; claimed_at: string | null }> }),
     ]);
     const stats = new Map<string, { started: number; completed: number; claimed: number }>();
     for (const p of progress.data ?? []) {

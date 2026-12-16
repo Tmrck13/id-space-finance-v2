@@ -50,10 +50,21 @@ export function isPiBrowser(): boolean {
   return getPi() !== null;
 }
 
+async function authHeader(): Promise<Record<string, string>> {
+  try {
+    const { supabase } = await import("@/integrations/supabase/client");
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await authHeader()) },
     body: JSON.stringify(body),
   });
   const json = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
@@ -100,7 +111,6 @@ export const PiPayments = {
               await postJson("/api/public/pi/approve", {
                 paymentId,
                 productId: product.id,
-                userUid: req.userUid,
                 username: req.username,
               });
             } catch (err) {

@@ -167,6 +167,10 @@ export const adminPostLedgerEntry = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     await assertAdmin(context.supabase);
+    // Separation of duties: an admin may never post entries to their own wallet.
+    if (data.userId === context.userId) {
+      throw new Error("Forbidden: you cannot post ledger entries to your own wallet");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const { data: ledgerId, error } = await supabaseAdmin.rpc("post_ledger_entry", {

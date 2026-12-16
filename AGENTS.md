@@ -8,3 +8,4 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+- Public `/api/public/pi/*` payment routes must verify the caller's session via `src/lib/request-auth.server.ts` and bind payments to the verified account's Pi uid — public routes bypass sign-in, so request-body identities are never trusted.
