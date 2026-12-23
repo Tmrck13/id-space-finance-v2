@@ -78,6 +78,7 @@ export const adminDashboard = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertStaff(context.supabase);
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
     const db = await admin();
 
     const since24h = new Date(Date.now() - 86_400_000).toISOString();
@@ -118,7 +119,9 @@ export const adminDashboard = createServerFn({ method: "GET" })
         .order("created_at", { ascending: false })
         .limit(10),
       db.from("admin_logs").select("id, activity, metadata, created_at, admin_id").order("created_at", { ascending: false }).limit(10),
-      db.from("reconciliation_runs").select("*").order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      isAdmin === true
+        ? db.from("reconciliation_runs").select("*").order("started_at", { ascending: false }).limit(1).maybeSingle()
+        : Promise.resolve({ data: null }),
       head(
         db
           .from("transactions")
@@ -170,7 +173,7 @@ export const adminListUsers = createServerFn({ method: "GET" })
       .parse(input ?? {}),
   )
   .handler(async ({ data, context }) => {
-    await assertStaff(context.supabase);
+    await assertAdmin(context.supabase);
     const db = await admin();
 
     let query = db
@@ -474,10 +477,12 @@ export const adminListPayments = createServerFn({ method: "GET" })
     if (error) throw new Error(error.message);
 
     const userIds = [...new Set((payments ?? []).map((p) => p.user_id))];
-    const [{ data: profiles }, runs, events] = await Promise.all([
-      userIds.length
+    const profileLookup =
+      isAdmin === true && userIds.length
         ? db.from("profiles").select("id, username, email").in("id", userIds)
-        : Promise.resolve({ data: [] as Array<{ id: string; username: string | null; email: string | null }> }),
+        : Promise.resolve({ data: [] as Array<{ id: string; username: string | null; email: string | null }> });
+    const [{ data: profiles }, runs, events] = await Promise.all([
+      profileLookup,
       // Reconciliation records are admin-only (matches the table's access rule).
       isAdmin === true
         ? db.from("reconciliation_runs").select("*").order("started_at", { ascending: false }).limit(10)
@@ -491,7 +496,10 @@ export const adminListPayments = createServerFn({ method: "GET" })
     const names = new Map((profiles ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]));
 
     return {
-      payments: (payments ?? []).map((p) => ({ ...p, owner: names.get(p.user_id) ?? p.user_id })),
+      payments: (payments ?? []).map((p) => ({
+        ...p,
+        owner: isAdmin === true ? names.get(p.user_id) ?? p.user_id : null,
+      })),
       runs: runs.data ?? [],
       events: events.data ?? [],
     };
@@ -502,7 +510,7 @@ export const adminListPayments = createServerFn({ method: "GET" })
 export const adminMarketplaceOverview = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertStaff(context.supabase);
+    await assertAdmin(context.supabase);
     const db = await admin();
     const [entitlements, profiles] = await Promise.all([
       db
@@ -512,10 +520,8 @@ export const adminMarketplaceOverview = createServerFn({ method: "GET" })
         .limit(60),
       db.from("profiles").select("id, username, email"),
     ]);
-    const { data: isAdmin } = await context.supabase.rpc("is_admin");
-    // Email addresses are shown to admins only; moderators see usernames/ids.
     const names = new Map(
-      (profiles.data ?? []).map((p) => [p.id, p.username ?? (isAdmin === true ? p.email : null) ?? p.id]),
+      (profiles.data ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]),
     );
     return {
       orders: (entitlements.data ?? []).map((e) => ({ ...e, owner: names.get(e.user_id) ?? e.user_id })),
@@ -525,8 +531,7 @@ export const adminMarketplaceOverview = createServerFn({ method: "GET" })
 export const adminRewardsOverview = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertStaff(context.supabase);
-    const { data: isAdmin } = await context.supabase.rpc("is_admin");
+    await assertAdmin(context.supabase);
     const db = await admin();
     const [rewards, checkins, profiles] = await Promise.all([
       db
@@ -534,14 +539,11 @@ export const adminRewardsOverview = createServerFn({ method: "GET" })
         .select("id, user_id, reward_type, amount, source, created_at")
         .order("created_at", { ascending: false })
         .limit(60),
-      // Members' check-in history is admin-only (matches the table's access rule).
-      isAdmin === true
-        ? db
-            .from("daily_checkin")
-            .select("id, user_id, checkin_date, streak, reward_currency, reward_amount")
-            .order("checkin_date", { ascending: false })
-            .limit(30)
-        : Promise.resolve({ data: [] as Array<{ id: string; user_id: string; checkin_date: string; streak: number; reward_currency: string; reward_amount: number }> }),
+      db
+        .from("daily_checkin")
+        .select("id, user_id, checkin_date, streak, reward_currency, reward_amount")
+        .order("checkin_date", { ascending: false })
+        .limit(30),
       db.from("profiles").select("id, username, email"),
     ]);
     const names = new Map((profiles.data ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]));
@@ -861,9 +863,9 @@ export const adminListLogs = createServerFn({ method: "GET" })
 
     const ids = [...new Set((logs ?? []).map((l) => l.admin_id))];
     const { data: profiles } = ids.length
-      ? await db.from("profiles").select("id, username, email").in("id", ids)
+      ? await db.from("profiles").select("id, username").in("id", ids)
       : { data: [] };
-    const names = new Map((profiles ?? []).map((p) => [p.id, p.username ?? p.email ?? p.id]));
+    const names = new Map((profiles ?? []).map((p) => [p.id, p.username ?? p.id]));
 
     /** Metadata is scrubbed: encrypted/secret values are never surfaced. */
     const SENSITIVE = /key|secret|token|password|credential|cipher|iv|auth_tag/i;

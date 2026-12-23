@@ -159,7 +159,9 @@ export const PiPayments = {
 
   async getRewardBalance(userUid: string): Promise<number> {
     try {
-      const res = await fetch(`/api/public/pi/rewards?userUid=${encodeURIComponent(userUid)}`);
+      const res = await fetch(`/api/public/pi/rewards?userUid=${encodeURIComponent(userUid)}`, {
+        headers: await authHeader(),
+      });
       const json = (await res.json()) as { ok?: boolean; balance?: { idpoints: number } };
       return json?.balance?.idpoints ?? 0;
     } catch { return 0; }
