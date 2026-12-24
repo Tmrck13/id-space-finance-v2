@@ -12,7 +12,7 @@ const projectRef = import.meta.env["VITE_SUPABASE_PROJECT_ID"] ?? "project-ref-u
 export default defineMcp({
   name: "id-space-finance-v2",
   title: "Id Space Finance V2",
-  version: "0.1.0",
+  version: "2.0.3",
   instructions:
     "Tools for ID•SPACE FINANCE (IDPI). Read the signed-in user's profile, unified wallet balances (Pi, IDPoints, Cashback), ledger transactions, notifications and membership levels, and update their profile. All balance changes happen through the app's ledger — these tools never write balances.",
   auth: auth.oauth.issuer({
