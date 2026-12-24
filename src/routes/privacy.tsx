@@ -66,7 +66,7 @@ function PrivacyPage() {
           {
             icon: <Mail className="h-4 w-4" />,
             title: "Contact Information",
-            body: "If you have questions about this Privacy Policy or how your data is handled, please contact us at support@idpi.id. We will respond as soon as possible."
+            body: "If you have questions about this Privacy Policy or how your data is handled, please contact us at support.idpi@gmail.com. We will respond as soon as possible."
           },
         ]}
       />
