@@ -77,7 +77,7 @@ function TermsPage() {
           {
             icon: <Mail className="h-4 w-4" />,
             title: "Contact Information",
-            body: "For questions about these Terms of Service, please contact us at support@idpi.id."
+            body: "For questions about these Terms of Service, please contact us at support.idpi@gmail.com."
           },
         ]}
       />
