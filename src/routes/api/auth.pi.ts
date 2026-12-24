@@ -29,6 +29,7 @@ export const Route = createFileRoute("/api/auth/pi")({
         const { getServerSecret } = await import("@/lib/app-secrets.server");
         const validationKey = await getServerSecret("PI_VALIDATION_KEY");
         if (!validationKey) {
+          console.error("[pi-auth] required server configuration is missing: PI_VALIDATION_KEY");
           return Response.json(
             { ok: false, error: "Server not configured (PI_VALIDATION_KEY missing)" },
             { status: 503 },
