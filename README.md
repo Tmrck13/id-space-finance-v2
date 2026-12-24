@@ -666,7 +666,7 @@ Every page must maintain the same premium emerald-and-gold Islamic Web3 appearan
 
 This project was built with [Lovable](https://lovable.dev).
 
-**Live app**: https://id-space-finance-v1.lovable.app
+**Live app**: https://id-space-finance-v2.lovable.app
 
 ## Build with Lovable
 
