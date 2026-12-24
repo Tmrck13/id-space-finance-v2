@@ -552,16 +552,42 @@ function AboutSection({ onBack }: { onBack: () => void }) {
       </div>
       <div className="glass-card p-4 space-y-2">
         {[
-          { label: t("profile.support"), sub: "contact@idpi.app" },
-          { label: "Website", sub: "idpi.app" },
-          { label: "Telegram", sub: "t.me/IDPIofficial" },
+          {
+            label: t("profile.support"),
+            sub: "support.idpi@gmail.com",
+            href: "mailto:support.idpi@gmail.com",
+            external: false,
+            highlight: false,
+          },
+          {
+            label: "Telegram",
+            sub: "IDPI V2 Community",
+            href: "https://t.me/+mVnZftKdX1o0NzI1",
+            external: true,
+            highlight: true,
+          },
         ].map((item) => (
-          <button key={item.label} onClick={() => { tap(); toast(t("toast.comingSoon")); }}
+          <a
+            key={item.label}
+            href={item.href}
+            target={item.external ? "_blank" : undefined}
+            rel={item.external ? "noopener noreferrer" : undefined}
+            onClick={() => tap()}
             className="w-full flex items-center justify-between rounded-xl px-3 py-3 text-sm text-white transition hover:-translate-y-0.5"
-            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}>
+            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}
+          >
             <span>{item.label}</span>
-            <span className="text-xs text-emerald-100/50">{item.sub}</span>
-          </button>
+            <span
+              className={
+                item.highlight
+                  ? "text-xs font-bold"
+                  : "text-xs text-emerald-100/50"
+              }
+              style={item.highlight ? { color: "#FFD76A" } : undefined}
+            >
+              {item.sub}
+            </span>
+          </a>
         ))}
       </div>
     </>
