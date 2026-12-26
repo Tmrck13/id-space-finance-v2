@@ -30,6 +30,7 @@ describe("Server-authoritative Pi top-up", () => {
     const wallet = { id: "wallet-1", user_id: "member-1" };
     const entry = { id: "ledger-1", wallet_id: "wallet-1", currency: "pi", amount: 0.74, status: "success", transaction_type: "DEPOSIT_PI" };
     expect(() => verifyTopupLedger(completion(), wallet, "member-1", entry)).not.toThrow();
+    expect(() => verifyTopupLedger(completion(), wallet, "member-1", { ...entry, currency: "PI", status: "COMPLETED" })).not.toThrow();
     expect(() => verifyTopupLedger(completion(), wallet, "other-member", entry)).toThrow();
     for (const patch of [{ id: "other" }, { wallet_id: "other" }, { amount: 1.25 }, { currency: "idpoints" }, { status: "pending" }, { transaction_type: "OTHER" }]) {
       expect(() => verifyTopupLedger(completion(), wallet, "member-1", { ...entry, ...patch })).toThrow();
@@ -62,7 +63,7 @@ describe("Server-authoritative Pi top-up", () => {
     expect(await result).toMatchObject({ status: "completed", paymentId: "payment-a", txid: "tx-a" });
     expect(deps.invoke).toHaveBeenNthCalledWith(1, "pi-payment-approve", { paymentId: "payment-a", expectedAmount: 0.74, txType: "deposit", note: request.description });
     expect(deps.invoke).toHaveBeenNthCalledWith(2, "pi-payment-complete", { paymentId: "payment-a", txid: "tx-a", userId: "verified-session-user", txType: "deposit", amount: 0.74, description: request.description });
-    expect(deps.verifyAndRefresh).toHaveBeenCalledWith("payment-a", "tx-a", 0.74, completion("payment-a", "tx-a"));
+    expect(deps.verifyAndRefresh).toHaveBeenNthCalledWith(1, "payment-a", "tx-a", 0.74, completion("payment-a", "tx-a"));
   });
   it("stops on approval failure even if the SDK calls completion", async () => {
     const invoke = vi.fn().mockRejectedValue(new Error("approval unavailable"));
