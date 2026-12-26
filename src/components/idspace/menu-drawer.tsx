@@ -121,7 +121,7 @@ export function MenuDrawer({
         </nav>
 
         <div className="mt-6 text-center text-[10px] tracking-[.3em] gold-text opacity-70">
-          ID·SPACE FINANCE · v2.0.0
+          ID·SPACE FINANCE · v2.0.3
         </div>
       </aside>
     </div>
