@@ -6,9 +6,9 @@ import {
   Settings, Home, BarChart3, RefreshCw, Crown, Sparkles,
 } from "lucide-react";
 import avatar from "@/assets/avatar.jpg";
-import { toast } from "sonner";
 import { MenuDrawer, SettingsDialog } from "@/components/idspace/menu-drawer";
 import { useSettings, useTap } from "@/lib/app-settings";
+import { MemberScannerDialog } from "@/components/idspace/member-card";
 import { PiAuthWidget } from "@/components/idspace/pi-auth-widget";
 import { useAccount } from "@/lib/account-store";
 import { useNotifications } from "@/lib/notification-store";
@@ -211,6 +211,7 @@ export function Header() {
 }
 
 function HeaderActions() {
+  const [scannerOpen, setScannerOpen] = useState(false);
   const tap = useTap();
   const { unreadCount } = useNotifications();
   return (
@@ -229,13 +230,14 @@ function HeaderActions() {
         )}
       </Link>
       <button
-        onClick={() => { tap(); toast("QR scanner coming soon"); }}
+        onClick={() => { tap(); setScannerOpen(true); }}
         className="grid h-10 w-10 place-items-center rounded-full glass-card transition active:scale-95 hover:-translate-y-0.5"
         aria-label="Scan"
       >
         <ScanLine className="h-4 w-4" style={{color:"#FFD76A"}}/>
       </button>
       <PiAuthWidget/>
+      <MemberScannerDialog open={scannerOpen} onOpenChange={setScannerOpen}/>
     </div>
   );
 }

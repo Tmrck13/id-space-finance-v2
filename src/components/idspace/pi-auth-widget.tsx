@@ -1,13 +1,17 @@
 import { useState } from "react";
-import { LogIn, LogOut, User as UserIcon, ShieldCheck, Loader2, X } from "lucide-react";
+import { LogIn, LogOut, ShieldCheck, Loader2, QrCode, ScanLine } from "lucide-react";
 import avatar from "@/assets/avatar.jpg";
 import { usePiAuth } from "@/lib/pi-auth";
 import { useTap } from "@/lib/app-settings";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { MemberCardDialog, MemberIdentityRow, MemberScannerDialog } from "./member-card";
 
 /** Compact Pi identity widget used in the header. */
 export function PiAuthWidget() {
   const { status, user, signIn, signOut, error } = usePiAuth();
   const [open, setOpen] = useState(false);
+  const [memberOpen, setMemberOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const tap = useTap();
 
   const busy = status === "loading" || status === "authenticating";
@@ -46,30 +50,16 @@ export function PiAuthWidget() {
         <img src={avatar} alt={user!.username} className="h-9 w-9 rounded-full object-cover"/>
       </button>
 
-      {open && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/60 backdrop-blur-sm p-4"
-             onClick={() => setOpen(false)}>
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-sm rounded-2xl p-[1.5px] anim-pulse-glow"
-            style={{
-              background: "linear-gradient(120deg, #FFD76A, #56FF76, #FFD76A)",
-              backgroundSize: "200% 200%",
-              animation: "shimmer 6s linear infinite, pulseGlow 3.5s ease-in-out infinite",
-            }}
-          >
-            <div className="rounded-[15px] glass-card p-5">
-              <div className="flex items-center justify-between">
-                <div className="text-[11px] tracking-[.4em] gold-text uppercase">Pi Account</div>
-                <button onClick={() => setOpen(false)} className="rounded-full p-1 text-emerald-100/70 hover:text-white" aria-label="Close">
-                  <X className="h-4 w-4"/>
-                </button>
-              </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="w-[calc(100%_-_2rem)] max-w-sm max-h-[90dvh] min-w-0 overflow-y-auto rounded-2xl border-[rgba(255,215,106,.35)] bg-[#0B1A12] p-5 text-white">
+          <div className="max-w-full min-w-0 overflow-hidden rounded-2xl">
+              <DialogTitle className="pr-6 text-[11px] tracking-[.4em] gold-text uppercase">Pi Account</DialogTitle>
+              <DialogDescription className="sr-only">Identitas akun Pi Network aktif.</DialogDescription>
               <div className="mt-4 flex items-center gap-4">
-                <div className="rounded-full p-[2px]" style={{ background: "linear-gradient(135deg,#FFD76A,#56FF76)" }}>
+                <div className="shrink-0 rounded-full p-[2px]" style={{ background: "linear-gradient(135deg,#FFD76A,#56FF76)" }}>
                   <img src={avatar} alt={user!.username} className="h-16 w-16 rounded-full object-cover"/>
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-lg font-semibold text-white truncate">@{user!.username}</div>
                   <div className="flex items-center gap-1 text-[11px]" style={{ color: "#56FF76" }}>
                     <ShieldCheck className="h-3.5 w-3.5"/> Verified via Pi Network
@@ -78,35 +68,27 @@ export function PiAuthWidget() {
               </div>
 
               <div className="mt-4 space-y-2 text-xs">
-                <Row label="Username" value={`@${user!.username}`}/>
-                <Row label="Pi UID" value={user!.uid} mono/>
-                <Row label="Status" value="Authenticated" accent="#56FF76"/>
+                <MemberIdentityRow label="Username" value={`@${user!.username.replace(/^@/, "")}`} copy/>
+                <MemberIdentityRow label="Pi UID" value={user!.uid} mono copy/>
+                <MemberIdentityRow label="Status" value="Authenticated" accent="#56FF76"/>
               </div>
 
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button onClick={() => { tap(); setOpen(false); setMemberOpen(true); }} className="flex items-center justify-center gap-2 rounded-xl gold-border py-3 text-xs gold-text"><QrCode className="h-4 w-4 shrink-0"/>QR Anggota</button>
+                <button onClick={() => { tap(); setOpen(false); setScannerOpen(true); }} className="flex items-center justify-center gap-2 rounded-xl gold-border py-3 text-xs gold-text"><ScanLine className="h-4 w-4 shrink-0"/>Scan QR</button>
+              </div>
               <button
                 onClick={() => { tap(); signOut(); setOpen(false); }}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg gold-border py-2.5 text-sm gold-text transition active:scale-[.98] hover:-translate-y-0.5"
               >
                 <LogOut className="h-4 w-4"/> Logout
               </button>
-            </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+      <MemberCardDialog open={memberOpen} onOpenChange={setMemberOpen} uid={user!.uid} username={user!.username}/>
+      <MemberScannerDialog open={scannerOpen} onOpenChange={setScannerOpen}/>
     </>
-  );
-}
-
-function Row({ label, value, mono, accent }: { label: string; value: string; mono?: boolean; accent?: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg px-3 py-2"
-         style={{ background: "rgba(11,26,18,.6)", border: "1px solid rgba(255,215,106,.12)" }}>
-      <span className="flex items-center gap-2 text-emerald-100/60">
-        <UserIcon className="h-3.5 w-3.5" style={{ color: "#FFD76A" }}/>{label}
-      </span>
-      <span className={`truncate text-right ${mono ? "font-mono" : ""}`}
-            style={{ color: accent ?? "#fff" }} title={value}>{value}</span>
-    </div>
   );
 }
 
