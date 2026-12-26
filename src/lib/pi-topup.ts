@@ -22,21 +22,74 @@ export function parseTopupCompletion(data: unknown, paymentId: string, txid: str
       typeof r.amount !== "number" || !Number.isFinite(r.amount) || r.amount !== amount) throw new Error("Completion does not match the payment");
   return r as PiTopupCompletion;
 }
-export function verifyTopupLedger(completion: PiTopupCompletion, wallet: { id: string; user_id: string }, userId: string, entry: Record<string, unknown>): void {
-  if (wallet.user_id !== userId || wallet.id !== completion.wallet_id || entry.id !== completion.ledger_id ||
-      entry.wallet_id !== wallet.id || entry.currency !== "pi" || entry.status !== "success" ||
-      Number(entry.amount) !== completion.amount || entry.transaction_type !== completion.tx_type) throw new Error("Ledger settlement not confirmed");
+export function verifyTopupLedger(
+  completion: PiTopupCompletion,
+  wallet: { id: string; user_id: string },
+  userId: string,
+  entry: Record<string, unknown>,
+): void {
+  const currency = typeof entry.currency === "string" ? entry.currency.toLowerCase() : "";
+  const status = typeof entry.status === "string" ? entry.status.toLowerCase() : "";
+
+  if (
+    wallet.user_id !== userId ||
+    wallet.id !== completion.wallet_id ||
+    entry.id !== completion.ledger_id ||
+    entry.wallet_id !== wallet.id ||
+    currency !== "pi" ||
+    !["success", "completed"].includes(status) ||
+    Number(entry.amount) !== completion.amount ||
+    entry.transaction_type !== completion.tx_type
+  ) {
+    throw new Error("Ledger settlement not confirmed");
+  }
 }
+
 /** Completion JSON is an RPC result, not necessarily an { ok: true } envelope.
  * Passing this check only permits independent ledger verification, never UI success.
  */
-export function validateTopupFunctionResponse(name: "pi-payment-approve" | "pi-payment-complete", data: unknown, paymentId: string): void {
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid payment response");
+export function validateTopupFunctionResponse(
+  name: "pi-payment-approve" | "pi-payment-complete",
+  data: unknown,
+  paymentId: string,
+): void {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Invalid payment response");
+  }
   const response = data as Record<string, unknown>;
+
   if (name === "pi-payment-approve") {
-    if (response.ok !== true || response.status !== "APPROVED" || response.paymentId !== paymentId || response.error) throw new Error("Server approval not confirmed");
+    if (
+      response.ok !== true ||
+      response.status !== "APPROVED" ||
+      response.paymentId !== paymentId ||
+      response.error
+    ) {
+      throw new Error("Server approval not confirmed");
+    }
     return;
   }
+  const status = typeof response.status === "string" ? response.status.toUpperCase() : null;
+  const hasWallet = typeof response.wallet_id === "string" && response.wallet_id.length > 0;
+  const hasLedger = typeof response.ledger_id === "string" && response.ledger_id.length > 0;
+  const hasPayment = typeof response.payment_id === "string" && response.payment_id.length > 0;
+  const hasTxid = typeof response.txid === "string" && response.txid.length > 0;
+
+  if (
+    response.ok === false ||
+    response.success === false ||
+    response.error ||
+    !hasWallet ||
+    !hasLedger ||
+    !hasPayment ||
+    !hasTxid ||
+    response.payment_id !== paymentId ||
+    (status !== null && !["SUCCESS", "COMPLETED", "COMPLETE", "SETTLED"].includes(status)) ||
+    (response.paymentId !== undefined && response.paymentId !== paymentId)
+  ) {
+    throw new Error("Server settlement not confirmed");
+  }
+}
   const status = typeof response.status === "string" ? response.status.toUpperCase() : null;
   if (response.ok === false || response.success === false || response.error ||
       (status !== null && !["SUCCESS", "COMPLETED", "COMPLETE", "SETTLED"].includes(status)) ||
