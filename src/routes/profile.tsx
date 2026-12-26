@@ -67,9 +67,9 @@ function ProfilePage() {
         username: account.username ? `@${account.username}` : "—",
         memberId: account.memberId ?? "—",
         membership: account.membership,
-        piBalance: account.piBalance.toFixed(8),
+        piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
       }
-    : { ...DEMO_USER, name: editName ?? DEMO_USER.name };
+    : { ...DEMO_USER, name: editName ?? DEMO_USER.name, piBalance: "Unavailable" };
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
 
   const copyAddress = async () => {

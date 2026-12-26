@@ -29,30 +29,31 @@ export const GUEST_STATUS: CheckinStatus = {
   history: [],
 };
 
-function useHasSession(): boolean | null {
-  const [hasSession, setHasSession] = useState<boolean | null>(null);
+function useSessionUserId(): string | null | undefined {
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
-      if (alive) setHasSession(!!data.session);
+      if (alive) setUserId(data.session?.user.id ?? null);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => setHasSession(!!session));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => { if (alive) setUserId(session?.user.id ?? null); });
     return () => {
       alive = false;
       sub.subscription.unsubscribe();
     };
   }, []);
-  return hasSession;
+  return userId;
 }
 
 export function useServerCheckin() {
-  const hasSession = useHasSession();
+  const userId = useSessionUserId();
+  const hasSession = !!userId;
   const fetchStatus = useServerFn(getCheckinStatus);
   const claimFn = useServerFn(claimDailyCheckin);
   const qc = useQueryClient();
 
   const query = useQuery({
-    queryKey: ["checkin-status"],
+    queryKey: ["checkin-status", userId],
     queryFn: () => fetchStatus(),
     enabled: hasSession === true,
     staleTime: 15_000,
@@ -62,7 +63,7 @@ export function useServerCheckin() {
   const mutation = useMutation({
     mutationFn: () => claimFn() as Promise<ClaimResult>,
     onSuccess: (res) => {
-      qc.setQueryData(["checkin-status"], res);
+      qc.setQueryData(["checkin-status", userId], res);
       // wallet balance changed -> refresh the account view too
       void qc.invalidateQueries({ queryKey: ["my-account"] });
     },
@@ -75,7 +76,7 @@ export function useServerCheckin() {
 
   return {
     signedIn: hasSession === true,
-    loading: hasSession === null || (hasSession === true && query.isPending),
+    loading: userId === undefined || (hasSession && query.isPending),
     error: query.error instanceof Error ? query.error.message : null,
     status,
     claiming: mutation.isPending,

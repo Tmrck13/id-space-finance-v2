@@ -18,6 +18,7 @@ import { useMarket } from "@/lib/market-store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPiTopup, isTopupBackendConfigured, readTopupWallet } from "@/lib/pi-topup-client";
 import type { TopupResult } from "@/lib/pi-topup";
+import { usePiAuth } from "@/lib/pi-auth";
 
 export const Route = createFileRoute("/wallet")({
   component: WalletPage,
@@ -47,17 +48,20 @@ type WithdrawStep = "form" | "confirming" | "done";
 function WalletPage() {
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount();
+  const piAuth = usePiAuth();
   const queryClient = useQueryClient();
   const [topupConfigured, setTopupConfigured] = useState(false);
   useEffect(() => { setTopupConfigured(isTopupBackendConfigured()); }, []);
+  const walletKey = ["pi-topup-wallet", account.memberId, piAuth.user?.uid ?? null];
+  const hasWalletIdentity = piAuth.status === "authenticated" || account.signedIn;
   const topupWallet = useQuery({
-    queryKey: ["pi-topup-wallet", account.memberId],
-    queryFn: readTopupWallet,
-    enabled: topupConfigured && account.signedIn && !!account.memberId,
+    queryKey: walletKey,
+    queryFn: () => readTopupWallet(piAuth.user?.uid),
+    enabled: topupConfigured && hasWalletIdentity && !piAuth.walletError,
     retry: false,
   });
   // Never display a local deposit as a signed-in wallet balance.
-  const balance = account.signedIn ? Number(topupWallet.data?.wallet.idpoints_balance ?? account.idpointsBalance) : localBalance;
+  const balance = topupWallet.data ? Number(topupWallet.data.wallet.idpoints_balance) : account.signedIn ? account.idpointsBalance : hasWalletIdentity ? 0 : localBalance;
   const { txs } = useTransactions();
   const { items: swaps } = useSwapHistory();
   const { status: checkin } = useServerCheckin();
@@ -98,10 +102,10 @@ function WalletPage() {
     setDepositStep("verifying");
     try {
       const result = await createPiTopup({ amount: selectedDeposit.pi, txType: "deposit", description: `Mainnet Top-Up ${selectedDeposit.pi} Pi` }, async snapshot => {
-        queryClient.setQueryData(["pi-topup-wallet", account.memberId], snapshot);
+        queryClient.setQueryData(walletKey, snapshot);
         await queryClient.invalidateQueries({ queryKey: ["my-account"] });
         await queryClient.invalidateQueries({ queryKey: ["checkin-status"] });
-      });
+      }, piAuth.user?.uid);
       setDepositResult(result);
       setDepositStep("result");
       if (result.status === "completed") toast.success(result.message);
@@ -167,6 +171,11 @@ function WalletPage() {
         </div>
 
         {/* Actions */}
+        {hasWalletIdentity && (!topupConfigured || piAuth.walletError || topupWallet.error) && (
+          <p role="status" className="mt-3 text-xs text-amber-200">
+            {!topupConfigured ? "Mainnet wallet unavailable: the active backend connection does not match Mainnet." : piAuth.walletError ?? (topupWallet.error instanceof Error ? topupWallet.error.message : "Wallet verification unavailable")}
+          </p>
+        )}
         <div className="glass-card p-4 mt-4">
           <SectionTitle icon={<Sparkles className="h-4 w-4"/>} title="ACTIONS"/>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -180,7 +189,7 @@ function WalletPage() {
         {/* Transaction history */}
         <div className="glass-card p-4 mt-4">
           <SectionTitle icon={<HistoryIcon className="h-4 w-4"/>} title="TRANSACTION HISTORY"/>
-          {account.signedIn ? (
+          {hasWalletIdentity ? (
             <>
               {topupWallet.error && <p className="text-xs text-amber-200">Mainnet wallet refresh unavailable; showing the last account ledger.</p>}
               {(topupWallet.data?.ledger ?? account.ledger).length === 0 ? <Empty>No verified ledger entries yet.</Empty> : (
@@ -254,7 +263,7 @@ function WalletPage() {
             onCancel={cancelDepositFlow}
             onDone={() => setDepositOpen(false)}
             result={depositResult}
-            available={topupConfigured && account.signedIn}
+            available={topupConfigured && !!topupWallet.data && !topupWallet.error && !piAuth.walletError}
           />
         </Modal>
       )}

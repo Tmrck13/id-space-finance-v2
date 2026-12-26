@@ -53,38 +53,38 @@ const GUEST: AccountView = {
 };
 
 /** True once a Supabase session exists in this browser. */
-function useHasSession(): boolean | null {
-  const [hasSession, setHasSession] = useState<boolean | null>(null);
+function useSessionUserId(): string | null | undefined {
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
-      if (alive) setHasSession(!!data.session);
+      if (alive) setUserId(data.session?.user.id ?? null);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
-      setHasSession(!!session);
+      if (alive) setUserId(session?.user.id ?? null);
     });
     return () => {
       alive = false;
       sub.subscription.unsubscribe();
     };
   }, []);
-  return hasSession;
+  return userId;
 }
 
 export function useAccount(): AccountView {
-  const hasSession = useHasSession();
+  const userId = useSessionUserId();
   const fetchAccount = useServerFn(getMyAccount);
 
   const query = useQuery({
-    queryKey: ["my-account"],
+    queryKey: ["my-account", userId],
     queryFn: () => fetchAccount(),
-    enabled: hasSession === true,
+    enabled: !!userId,
     staleTime: 30_000,
     retry: 1,
   });
 
-  if (hasSession !== true) {
-    return { ...GUEST, loading: hasSession === null };
+  if (!userId) {
+    return { ...GUEST, loading: userId === undefined };
   }
   if (query.isPending) return { ...GUEST, loading: true, signedIn: true };
   if (query.error || !query.data) {

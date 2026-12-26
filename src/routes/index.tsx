@@ -225,7 +225,7 @@ function Portfolio() {
       <Sparkline up seed={5}/>
       <div className="mt-3 space-y-2 text-sm">
         {[
-          ["π","PI Balance","0.00 PI", fmt(0)],
+          ["π","PI Balance",account.signedIn && !account.error && !account.loading ? `${account.piBalance.toFixed(8)} PI` : "Unavailable", ""],
           ["◈","IDPoints", `${balance.toLocaleString()} PTS`, fmt(idpUsd)],
           ["Σ","Total Assets","", fmt(idpUsd)],
         ].map((r) => (

@@ -4,6 +4,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import type { PiAdsApi } from "./piAds";
+import { adoptPiWalletSession, resolveWalletUser } from "./pi-wallet-session";
 
 /* Minimal Pi SDK typing — the SDK is loaded from Pi Browser at runtime. */
 type PiAuthResult = {
@@ -32,6 +33,7 @@ type PiAuthCtx = {
   user: PiUser | null;
   accessToken: string | null;
   error: string | null;
+  walletError: string | null;
   sdkReady: boolean;
   signIn: () => Promise<void>;
   signOut: () => void;
@@ -90,7 +92,7 @@ function readStored(): Persisted | null {
   } catch { return null; }
 }
 
-async function validateOnBackend(accessToken: string): Promise<PiUser> {
+async function validateOnBackend(accessToken: string): Promise<{ user: PiUser; walletError: string | null }> {
   const res = await fetch("/api/auth/pi", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -106,17 +108,21 @@ async function validateOnBackend(accessToken: string): Promise<PiUser> {
   if (!res.ok || !data.ok || !data.user) {
     throw new Error(data.error || `Backend validation failed (${res.status})`);
   }
-  // Adopt the linked Supabase session so RLS + roles apply on every request.
-  if (data.session?.access_token && data.session?.refresh_token) {
+  // Pi login can succeed independently; wallet access requires a verified Auth UUID.
+  let walletError: string | null = null;
+  try {
+    const { supabase } = await import("@/integrations/supabase/client");
     try {
-      const { supabase } = await import("@/integrations/supabase/client");
-      await supabase.auth.setSession({
-        access_token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-      });
-    } catch { /* degraded: Pi identity only */ }
+      // Preserve an existing matching session, including an email-free Pi login.
+      await resolveWalletUser(supabase, data.user.uid);
+    } catch (existingSessionError) {
+      if (!data.session?.access_token || !data.session.refresh_token) throw existingSessionError;
+      await adoptPiWalletSession(supabase, import.meta.env["VITE_SUPABASE_URL"] ?? "", data.user.uid, data.session);
+    }
+  } catch (error) {
+    walletError = error instanceof Error ? error.message : "Pi wallet session unavailable";
   }
-  return data.user;
+  return { user: data.user, walletError };
 }
 
 
@@ -125,12 +131,13 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<PiUser | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const [sdkReady, setSdkReady] = useState(false);
   const sdkRef = useRef<PiSDK | null>(null);
   const autoRan = useRef(false);
 
   const clearSession = useCallback(() => {
-    setUser(null); setAccessToken(null);
+    setUser(null); setAccessToken(null); setWalletError(null);
     try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
   }, []);
 
@@ -144,8 +151,10 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
       pendingPayment = payment;
     });
       if (!result?.accessToken) throw new Error("Authentication cancelled");
-      const validated = await validateOnBackend(result.accessToken);
-      if (pendingPayment) {
+      const validation = await validateOnBackend(result.accessToken);
+      const validated = validation.user;
+      setWalletError(validation.walletError);
+      if (pendingPayment && !validation.walletError) {
         const p = pendingPayment as { identifier?: string; transaction?: { txid: string } | null };
         if (p.identifier) {
           void import("./pi-payments").then(({ resumeIncompletePayment }) =>
@@ -220,9 +229,9 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
       const stored = readStored();
       if (stored) {
         try {
-          const validated = await validateOnBackend(stored.accessToken);
+          const validation = await validateOnBackend(stored.accessToken);
           if (cancelled) return;
-          setUser(validated); setAccessToken(stored.accessToken);
+          setUser(validation.user); setWalletError(validation.walletError); setAccessToken(stored.accessToken);
           setStatus("authenticated");
           return;
         } catch {
@@ -251,8 +260,8 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
   }, [clearSession, doAuthenticate]);
 
   const value = useMemo<PiAuthCtx>(() => ({
-    status, user, accessToken, error, sdkReady, signIn, signOut,
-  }), [status, user, accessToken, error, sdkReady, signIn, signOut]);
+    status, user, accessToken, error, walletError, sdkReady, signIn, signOut,
+  }), [status, user, accessToken, error, walletError, sdkReady, signIn, signOut]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -7,3 +7,7 @@
 - [x] Match approval to the supplied APPROVED response and allow RPC completion objects to proceed only to independent ledger verification.
 - [x] Verify the supplied completion RPC using payment_id, txid, amount, wallet_id and ledger_id; remove top-up dependency on transactions.
 - [ ] Connect live Mainnet: waiting for matching project connection/session. Historical txid persistence/linkage beyond the current RPC response is unconfirmed. No deployment authorized.
+- [x] Validate Pi-to-Auth session adoption and wallet ownership; expose configuration/session failures instead of silently accepting wallet login.
+- [ ] Activate external Mainnet Pi-to-Auth bridge: owner confirmed no endpoint exists; requires a server-validated identity bridge and matching client connection, not frontend token fabrication.
+- [ ] Verify external Mainnet wallets/ledger RLS: waiting for read-only access or policy definitions. No auth/RLS or complete_pi_payment changes authorized/applied.
+- [x] Scope account/check-in caches to Auth UUID and remove fixed Pi balance from Home; Profile reports unavailable instead of an unverified balance.
