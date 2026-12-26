@@ -8,6 +8,23 @@ export type TopupResult = {
   txid?: string;
 };
 export type TopupRequest = { amount: number; description: string; txType: "deposit" };
+/** Completion JSON is an RPC result, not necessarily an { ok: true } envelope.
+ * Passing this check only permits independent ledger verification, never UI success.
+ */
+export function validateTopupFunctionResponse(name: "pi-payment-approve" | "pi-payment-complete", data: unknown, paymentId: string): void {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid payment response");
+  const response = data as Record<string, unknown>;
+  if (name === "pi-payment-approve") {
+    if (response.ok !== true || response.status !== "APPROVED" || response.paymentId !== paymentId || response.error) throw new Error("Server approval not confirmed");
+    return;
+  }
+  const status = typeof response.status === "string" ? response.status.toUpperCase() : null;
+  if (response.ok === false || response.success === false || response.error ||
+      (status !== null && !["SUCCESS", "COMPLETED", "COMPLETE", "SETTLED"].includes(status)) ||
+      (response.paymentId !== undefined && response.paymentId !== paymentId)) {
+    throw new Error("Server settlement not confirmed");
+  }
+}
 export interface TopupSDK {
   createPayment(data: { amount: number; memo: string; metadata: Record<string, unknown> }, callbacks: {
     onReadyForServerApproval(paymentId: string): void;

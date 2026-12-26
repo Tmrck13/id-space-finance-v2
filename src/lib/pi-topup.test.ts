@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runPiTopup, type TopupDependencies, type TopupSDK } from "./pi-topup";
+import { runPiTopup, validateTopupFunctionResponse, type TopupDependencies, type TopupSDK } from "./pi-topup";
 import { confirmDeposit } from "./idpoints-store";
 
 const request = { amount: 0.74, txType: "deposit" as const, description: "Mainnet Top-Up 0.74 Pi" };
@@ -15,6 +15,25 @@ function setup(action: (callbacks: Callbacks) => void | Promise<void>, overrides
 }
 
 describe("Server-authoritative Pi top-up", () => {
+  it("requires the exact APPROVED response for the current payment", () => {
+    expect(() => validateTopupFunctionResponse("pi-payment-approve", { ok: true, status: "APPROVED", paymentId: "p" }, "p")).not.toThrow();
+    for (const response of [{ ok: true }, { ok: true, status: "APPROVED", paymentId: "other" }, { ok: true, status: "PENDING", paymentId: "p" }]) {
+      expect(() => validateTopupFunctionResponse("pi-payment-approve", response, "p")).toThrow();
+    }
+  });
+  it("permits object RPC results without an ok envelope only for further ledger verification", () => {
+    expect(() => validateTopupFunctionResponse("pi-payment-complete", {}, "p")).not.toThrow();
+    const deps = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, {
+      invoke: async (name, body) => validateTopupFunctionResponse(name, name === "pi-payment-approve" ? { ok: true, status: "APPROVED", paymentId: "p" } : {}, String(body.paymentId)),
+      verifyAndRefresh: vi.fn().mockRejectedValue(new Error("No verified ledger")),
+    });
+    return expect(deps.result).resolves.toMatchObject({ status: "pending" });
+  });
+  it("rejects uppercase pending/failed and explicit RPC failures", () => {
+    for (const response of [null, [], { status: "PENDING" }, { status: "FAILED" }, { status: "APPROVED" }, { ok: false }, { success: false }, { error: "failed" }, { paymentId: "other" }]) {
+      expect(() => validateTopupFunctionResponse("pi-payment-complete", response, "p")).toThrow();
+    }
+  });
   it("sends the requested approval/completion bodies and refreshes before reporting success", async () => {
     const { deps, result } = setup(async cb => {
       cb.onReadyForServerApproval("payment-a");

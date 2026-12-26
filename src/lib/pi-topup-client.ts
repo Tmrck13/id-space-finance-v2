@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { PI_TOPUP_ORIGIN, runPiTopup, type TopupRequest, type TopupSDK } from "./pi-topup";
+import { PI_TOPUP_ORIGIN, runPiTopup, validateTopupFunctionResponse, type TopupRequest, type TopupSDK } from "./pi-topup";
 
 export function isTopupBackendConfigured(): boolean {
   // Same browser environment used by the generated client; do not alter that client.
@@ -35,8 +35,8 @@ export function createPiTopup(req: TopupRequest, onRefresh: (snapshot: Awaited<R
     },
     invoke: async (name, body) => {
       const { data, error } = await supabase.functions.invoke(name, { body });
-      // An HTTP 200 or a pending response is not proof of server approval/settlement.
-      if (error || !data || data.ok !== true || data.error || data.status === "pending" || data.status === "failed") throw new Error("Server verification not confirmed");
+      if (error) throw new Error("Server verification not confirmed");
+      validateTopupFunctionResponse(name, data, String(body.paymentId));
     },
     verifyAndRefresh: async (paymentId, txid, amount) => {
       const payment = await supabase.from("transactions").select("ledger_id,status,amount_pi,txid").eq("user_id", userId).eq("payment_id", paymentId).eq("txid", txid).single();
