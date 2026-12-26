@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+import { runPiTopup, type TopupDependencies, type TopupSDK } from "./pi-topup";
+import { confirmDeposit } from "./idpoints-store";
+
+const request = { amount: 0.74, txType: "deposit" as const, description: "Mainnet Top-Up 0.74 Pi" };
+type Callbacks = Parameters<TopupSDK["createPayment"]>[1];
+function setup(action: (callbacks: Callbacks) => void | Promise<void>, overrides: Partial<TopupDependencies> = {}) {
+  const deps: TopupDependencies = {
+    prepare: vi.fn().mockResolvedValue({ userId: "verified-session-user", pi: { createPayment: (_data: unknown, callbacks: Callbacks) => action(callbacks) } }),
+    invoke: vi.fn().mockResolvedValue(undefined),
+    verifyAndRefresh: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+  return { deps, result: runPiTopup(request, deps) };
+}
+
+describe("Server-authoritative Pi top-up", () => {
+  it("sends the requested approval/completion bodies and refreshes before reporting success", async () => {
+    const { deps, result } = setup(async cb => {
+      cb.onReadyForServerApproval("payment-a");
+      cb.onReadyForServerCompletion("payment-a", "tx-a");
+    });
+    expect(await result).toMatchObject({ status: "completed", paymentId: "payment-a", txid: "tx-a" });
+    expect(deps.invoke).toHaveBeenNthCalledWith(1, "pi-payment-approve", { paymentId: "payment-a", expectedAmount: 0.74, txType: "deposit", note: request.description });
+    expect(deps.invoke).toHaveBeenNthCalledWith(2, "pi-payment-complete", { paymentId: "payment-a", txid: "tx-a", userId: "verified-session-user", txType: "deposit", amount: 0.74, description: request.description });
+    expect(deps.verifyAndRefresh).toHaveBeenCalledWith("payment-a", "tx-a", 0.74);
+  });
+  it("stops on approval failure even if the SDK calls completion", async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error("approval unavailable"));
+    const { deps, result } = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, { invoke });
+    expect((await result).status).toBe("error");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it("keeps completion errors pending rather than claiming success", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("timeout"));
+    const { deps, result } = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, { invoke });
+    expect((await result).status).toBe("pending");
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it("keeps a failed ledger/wallet refresh pending", async () => {
+    const { result } = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, { verifyAndRefresh: vi.fn().mockRejectedValue(new Error("not settled")) });
+    expect((await result).status).toBe("pending");
+  });
+  it("does not complete a mismatched or unapproved payment", async () => {
+    const { deps, result } = setup(cb => cb.onReadyForServerCompletion("foreign", "tx"));
+    expect((await result).status).toBe("pending");
+    expect(deps.invoke).not.toHaveBeenCalled();
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it.each(["cancel", "error"])("records %s without invoking settlement or changing balances", async kind => {
+    const { deps, result } = setup(cb => kind === "cancel" ? cb.onCancel("p") : cb.onError(new Error("SDK failed")));
+    expect((await result).status).toBe(kind === "cancel" ? "cancelled" : "error");
+    expect(deps.invoke).not.toHaveBeenCalled();
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it("deduplicates SDK approval and completion callbacks", async () => {
+    const { deps, result } = setup(cb => {
+      cb.onReadyForServerApproval("p"); cb.onReadyForServerApproval("p");
+      cb.onReadyForServerCompletion("p", "tx"); cb.onReadyForServerCompletion("p", "tx");
+    });
+    expect((await result).status).toBe("completed");
+    expect(deps.invoke).toHaveBeenCalledTimes(2);
+    expect(deps.verifyAndRefresh).toHaveBeenCalledTimes(1);
+  });
+  it("blocks incompatible connection/session before opening Pi payment", async () => {
+    const { deps, result } = setup(() => { throw new Error("must not run"); }, { prepare: vi.fn().mockRejectedValue(new Error("wrong project")) });
+    expect((await result).status).toBe("error");
+    expect(deps.invoke).not.toHaveBeenCalled();
+  });
+  it("blocks the legacy manual deposit credit function", () => {
+    expect(confirmDeposit("any-pending-deposit")).toBe(false);
+  });
+});

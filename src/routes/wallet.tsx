@@ -1,9 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import {
   Wallet as WalletIcon, ArrowDownToLine, ArrowUpFromLine, ArrowDownUp,
   Gift, History as HistoryIcon, Coins, Sparkles, X, Loader2, Check,
-  Copy, AlertCircle, Clock, CheckCircle2, XCircle,
+  AlertCircle, Clock, CheckCircle2, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
@@ -11,18 +11,24 @@ import { useServerCheckin } from "@/lib/checkin-store";
 import { useAccount } from "@/lib/account-store";
 import {
   useIdpointsBalance, useSwapHistory, useTransactions,
-  createPendingDeposit, confirmDeposit, cancelDeposit,
   createPendingWithdraw,
   type TxStatus,
 } from "@/lib/idpoints-store";
 import { useMarket } from "@/lib/market-store";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createPiTopup, isTopupBackendConfigured, readTopupWallet } from "@/lib/pi-topup-client";
+import type { TopupResult } from "@/lib/pi-topup";
 
 export const Route = createFileRoute("/wallet")({
   component: WalletPage,
   head: () => ({
     meta: [
       { title: "Wallet — IDPI" },
-      { name: "description", content: "Your Pi and IDPoints wallet: balances, deposits, swaps, and rewards." },
+      { name: "description", content: "Your Pi and IDPoints wallet: server-verified Mainnet top-ups, ledger history and internal swap estimates." },
+      { property: "og:title", content: "Wallet — IDPI" },
+      { property: "og:description", content: "Server-verified Pi top-ups and wallet history." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
 });
@@ -35,17 +41,23 @@ const DEPOSIT_OPTIONS = [
   { idp: 25000, pi: 18.50 },
 ];
 
-/* Pi payment address — demo */
-const PI_PAYMENT_ADDRESS = "GC5XKAQEDLNPTJQZFBFNACUMHCPQLJQVJQHXW4JY7K2M";
-
-type DepositStep = "select" | "pay" | "verifying" | "done";
+type DepositStep = "select" | "verifying" | "result";
 type WithdrawStep = "form" | "confirming" | "done";
 
 function WalletPage() {
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount();
-  // Signed-in users see the ledger-backed wallet balance, not localStorage.
-  const balance = account.signedIn ? account.idpointsBalance : localBalance;
+  const queryClient = useQueryClient();
+  const [topupConfigured, setTopupConfigured] = useState(false);
+  useEffect(() => { setTopupConfigured(isTopupBackendConfigured()); }, []);
+  const topupWallet = useQuery({
+    queryKey: ["pi-topup-wallet", account.memberId],
+    queryFn: readTopupWallet,
+    enabled: topupConfigured && account.signedIn && !!account.memberId,
+    retry: false,
+  });
+  // Never display a local deposit as a signed-in wallet balance.
+  const balance = account.signedIn ? Number(topupWallet.data?.wallet.idpoints_balance ?? account.idpointsBalance) : localBalance;
   const { txs } = useTransactions();
   const { items: swaps } = useSwapHistory();
   const { status: checkin } = useServerCheckin();
@@ -61,9 +73,8 @@ function WalletPage() {
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositStep, setDepositStep] = useState<DepositStep>("select");
   const [selectedDeposit, setSelectedDeposit] = useState(DEPOSIT_OPTIONS[0]);
-  const [pendingDepositId, setPendingDepositId] = useState<string | null>(null);
-  const [copiedAddress, setCopiedAddress] = useState(false);
-  const [verifyTimer, setVerifyTimer] = useState(0);
+  const [depositResult, setDepositResult] = useState<TopupResult | null>(null);
+  const paymentInFlight = useRef(false);
 
   /* Withdraw modal state */
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -72,61 +83,39 @@ function WalletPage() {
   const [withdrawAddress, setWithdrawAddress] = useState("");
   const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
 
-  /* Reset deposit modal */
   const openDeposit = () => {
-    setDepositStep("select");
-    setPendingDepositId(null);
-    setVerifyTimer(0);
+    // A pending payment must be reconciled, not replaced with another charge.
+    if (depositResult?.status !== "pending") {
+      setDepositStep("select");
+      setDepositResult(null);
+    }
     setDepositOpen(true);
   };
 
-  /* Proceed to payment step */
-  const startPayment = () => {
-    const txId = createPendingDeposit(
-      selectedDeposit.idp,
-      `Deposit ${selectedDeposit.idp.toLocaleString()} IDPoints`
-    );
-    setPendingDepositId(txId);
-    setDepositStep("pay");
-    setVerifyTimer(0);
-  };
-
-  /* User clicked "I've paid — verify" */
-  const verifyPayment = useCallback(() => {
-    if (!pendingDepositId) return;
+  const startPayment = async () => {
+    if (paymentInFlight.current || depositResult?.status === "pending") return;
+    paymentInFlight.current = true;
     setDepositStep("verifying");
-    // Simulate verification delay (3 seconds)
-    setTimeout(() => {
-      confirmDeposit(pendingDepositId!);
-      setDepositStep("done");
-      toast.success(`+${selectedDeposit.idp.toLocaleString()} IDPoints deposited!`);
-    }, 3000);
-  }, [pendingDepositId, selectedDeposit.idp]);
-
-  /* Cancel deposit */
-  const cancelDepositFlow = () => {
-    if (pendingDepositId && depositStep === "pay") {
-      cancelDeposit(pendingDepositId);
-    }
-    setDepositOpen(false);
-  };
-
-  /* Copy Pi address */
-  const copyAddress = async () => {
     try {
-      await navigator.clipboard.writeText(PI_PAYMENT_ADDRESS);
-      setCopiedAddress(true);
-      setTimeout(() => setCopiedAddress(false), 2000);
-      toast.success("Address copied!");
-    } catch { toast.error("Copy failed"); }
+      const result = await createPiTopup({ amount: selectedDeposit.pi, txType: "deposit", description: `Mainnet Top-Up ${selectedDeposit.pi} Pi` }, async snapshot => {
+        queryClient.setQueryData(["pi-topup-wallet", account.memberId], snapshot);
+        await queryClient.invalidateQueries({ queryKey: ["my-account"] });
+        await queryClient.invalidateQueries({ queryKey: ["checkin-status"] });
+      });
+      setDepositResult(result);
+      setDepositStep("result");
+      if (result.status === "completed") toast.success(result.message);
+      else if (result.status === "error") toast.error(result.message);
+      else toast(result.message);
+    } catch {
+      setDepositResult({ status: "pending", message: "Pending Verification — payment status is not confirmed. Do not pay again." });
+      setDepositStep("result");
+    } finally { paymentInFlight.current = false; }
   };
 
-  /* Countdown timer when on payment step */
-  useEffect(() => {
-    if (depositStep !== "pay") return;
-    const t = setInterval(() => setVerifyTimer((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [depositStep]);
+  const cancelDepositFlow = () => {
+    if (!paymentInFlight.current) setDepositOpen(false);
+  };
 
   /* Withdraw */
   const openWithdraw = () => {
@@ -165,14 +154,14 @@ function WalletPage() {
         <div className="grid gap-3 md:grid-cols-2">
           <BalanceCard
             symbol="π" label="Pi Balance"
-            value="0.00000000 PI"
-            sub="Connect Pi Wallet to sync"
+            value={topupWallet.data ? `${Number(topupWallet.data.wallet.pi_balance).toFixed(8)} PI` : "Unavailable"}
+            sub="Mainnet Top-Up · server-verified balance"
             color="#FFD76A"
           />
           <BalanceCard
             symbol="◈" label="IDPoints Balance"
             value={`${balance.toLocaleString()} IDP`}
-            sub={`≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}`}
+            sub={`Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}`}
             color="#56FF76"
           />
         </div>
@@ -191,32 +180,29 @@ function WalletPage() {
         {/* Transaction history */}
         <div className="glass-card p-4 mt-4">
           <SectionTitle icon={<HistoryIcon className="h-4 w-4"/>} title="TRANSACTION HISTORY"/>
-          {txs.length === 0 ? (
-            <Empty>No transactions yet.</Empty>
-          ) : (
-            <ul className="space-y-2">
-              {txs.slice(0, 30).map((tx) => (
-                <li key={tx.id} className="flex items-center justify-between rounded-lg px-3 py-2 text-xs"
-                    style={{ background: "rgba(5,8,6,.5)", border: "1px solid rgba(255,215,106,.12)" }}>
-                  <span className="flex items-center gap-2 text-white">
-                    <StatusIcon status={tx.status} />
-                    <span className="uppercase text-[10px] gold-text w-20">{tx.kind}</span>
-                    <span className="text-emerald-100/70 truncate max-w-[120px]">{tx.note}</span>
-                  </span>
-                  <span className="flex items-center gap-3 shrink-0">
-                    <span className="font-mono" style={{
-                      color: tx.status === "pending" ? "#FFD76A"
-                           : tx.status === "failed" || tx.status === "cancelled" ? "#FF7676"
-                           : tx.delta >= 0 ? "#56FF76" : "#FF7676"
-                    }}>
-                      {tx.delta >= 0 ? "+" : ""}{tx.delta.toLocaleString()}
-                    </span>
-                    <StatusBadge status={tx.status} />
-                    <span className="text-emerald-100/40">{new Date(tx.at).toLocaleTimeString()}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+          {account.signedIn ? (
+            <>
+              {topupWallet.error && <p className="text-xs text-amber-200">Mainnet wallet refresh unavailable; showing the last account ledger.</p>}
+              {(topupWallet.data?.ledger ?? account.ledger).length === 0 ? <Empty>No verified ledger entries yet.</Empty> : (
+                <ul className="space-y-2">
+                  {(topupWallet.data?.ledger ?? account.ledger).map(entry => (
+                    <li key={String(entry.id)} className="rounded-lg p-3 text-xs gold-border min-w-0">
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <span className="gold-text">{String(entry.transaction_type)}</span>
+                        <span className="text-white">{Number(entry.amount).toLocaleString()} {String(entry.currency)} · {String(entry.status)}</span>
+                      </div>
+                      <p className="text-emerald-100/70 break-words">{String(entry.description ?? "")}</p>
+                      <p className="font-mono text-emerald-100/50 break-all">txid: {String(("txid" in entry ? entry.txid : null) ?? "Not available")}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : txs.length === 0 ? <Empty>No transactions yet. Sign in for verified Mainnet history.</Empty> : (
+            <div>
+              <p className="text-xs text-amber-200 mb-2">Local demo history — not Mainnet deposits.</p>
+              {txs.slice(0, 30).map(tx => <div key={tx.id} className="flex justify-between gap-2 py-2 text-xs text-white"><span>{tx.kind} · {tx.note}</span><span>{tx.delta.toLocaleString()} · {tx.status}</span></div>)}
+            </div>
           )}
         </div>
 
@@ -265,13 +251,10 @@ function WalletPage() {
             selected={selectedDeposit}
             onSelect={setSelectedDeposit}
             onProceed={startPayment}
-            onVerify={verifyPayment}
             onCancel={cancelDepositFlow}
             onDone={() => setDepositOpen(false)}
-            address={PI_PAYMENT_ADDRESS}
-            copiedAddress={copiedAddress}
-            onCopyAddress={copyAddress}
-            timer={verifyTimer}
+            result={depositResult}
+            available={topupConfigured && account.signedIn}
           />
         </Modal>
       )}
@@ -297,147 +280,52 @@ function WalletPage() {
 }
 
 /* ---- Deposit Flow ---- */
-function DepositFlow({
-  step, selected, onSelect, onProceed, onVerify, onCancel, onDone,
-  address, copiedAddress, onCopyAddress, timer,
-}: {
+function DepositFlow({ step, selected, onSelect, onProceed, onCancel, onDone, result, available }: {
   step: DepositStep;
   selected: (typeof DEPOSIT_OPTIONS)[number];
   onSelect: (o: (typeof DEPOSIT_OPTIONS)[number]) => void;
   onProceed: () => void;
-  onVerify: () => void;
   onCancel: () => void;
   onDone: () => void;
-  address: string;
-  copiedAddress: boolean;
-  onCopyAddress: () => void;
-  timer: number;
+  result: TopupResult | null;
+  available: boolean;
 }) {
-  if (step === "done") return (
-    <div className="text-center py-4">
-      <CheckCircle2 className="mx-auto h-16 w-16 mb-4" style={{ color: "#56FF76" }} />
-      <div className="text-xl font-semibold text-white mb-2">Deposit Successful!</div>
-      <div className="text-sm text-emerald-100/60 mb-6">
-        {selected.idp.toLocaleString()} IDPoints have been credited to your wallet.
-      </div>
-      <button onClick={onDone}
-        className="w-full rounded-xl py-3 text-sm font-bold text-black"
-        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
-        Done
-      </button>
-    </div>
-  );
-
   if (step === "verifying") return (
     <div className="text-center py-4">
-      <Loader2 className="mx-auto h-12 w-12 mb-4 animate-spin" style={{ color: "#FFD76A" }} />
-      <div className="text-xl font-semibold text-white mb-2">Verifying Payment…</div>
-      <div className="text-sm text-emerald-100/60">This usually takes a few seconds.</div>
-      <div className="mt-4 text-xs text-emerald-100/40">Do not close this window.</div>
+      <Loader2 className="mx-auto h-12 w-12 mb-4 animate-spin gold-text" />
+      <div className="text-xl font-semibold text-white mb-2">Pi Payment in progress…</div>
+      <p className="text-sm text-emerald-100/60">Complete the Pi SDK prompts. Only the server can verify a deposit.</p>
     </div>
   );
-
-  if (step === "pay") return (
-    <div className="space-y-4">
-      <div className="text-center">
-        <div className="text-lg font-semibold gold-shimmer">Send Pi Payment</div>
-        <div className="text-xs text-emerald-100/60 mt-1">
-          Send exactly <span className="gold-text font-bold">{selected.pi} PI</span> to receive{" "}
-          <span className="text-white font-bold">{selected.idp.toLocaleString()} IDPoints</span>
-        </div>
-      </div>
-
-      <div className="rounded-xl p-4 text-center"
-        style={{ background: "rgba(5,8,6,.7)", border: "1px solid rgba(255,215,106,.3)" }}>
-        <div className="text-[10px] uppercase tracking-widest gold-text mb-2">Pi Payment Address</div>
-        <div className="font-mono text-xs text-white break-all mb-3">{address}</div>
-        <button onClick={onCopyAddress}
-          className="flex items-center gap-2 mx-auto rounded-full px-4 py-1.5 text-xs transition"
-          style={{ border: "1px solid rgba(255,215,106,.4)", color: copiedAddress ? "#56FF76" : "#FFD76A" }}>
-          {copiedAddress ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          {copiedAddress ? "Copied!" : "Copy Address"}
-        </button>
-      </div>
-
-      <div className="rounded-xl p-3 flex items-start gap-3"
-        style={{ background: "rgba(255,159,118,.08)", border: "1px solid rgba(255,159,118,.25)" }}>
-        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: "#FF9F76" }} />
-        <p className="text-[11px] text-emerald-100/70 leading-relaxed">
-          Send payment from your Pi Wallet. After completing the transfer, click the button below. Your balance will update after verification.
-        </p>
-      </div>
-
-      {timer > 0 && (
-        <div className="text-center text-xs text-emerald-100/50">
-          Waiting {timer}s… Take your time to complete the payment.
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 gap-3">
-        <button onClick={onCancel}
-          className="rounded-xl py-3 text-sm text-white/70 transition"
-          style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,255,255,.15)" }}>
-          Cancel
-        </button>
-        <button onClick={onVerify}
-          className="rounded-xl py-3 text-sm font-bold text-black transition active:scale-95"
-          style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
-          I've Paid — Verify
-        </button>
-      </div>
+  if (step === "result" && result) return (
+    <div className="text-center py-4 space-y-4">
+      {result.status === "completed" ? <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-300" /> : <AlertCircle className="mx-auto h-12 w-12 gold-text" />}
+      <div className="text-xl font-semibold text-white">{result.status === "completed" ? "Mainnet Top-Up Verified" : result.status === "pending" ? "Pending Verification" : result.status === "cancelled" ? "Payment Cancelled" : "Payment Failed"}</div>
+      <p className="text-sm text-emerald-100/70">{result.message}</p>
+      {result.paymentId && <p className="text-xs text-white/60 break-all">Payment: {result.paymentId}</p>}
+      {result.txid && <p className="text-xs text-white/60 break-all">txid: {result.txid}</p>}
+      <button onClick={onDone} className="w-full rounded-xl py-3 text-sm font-bold text-black" style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>Close</button>
     </div>
   );
-
-  /* step === "select" */
   return (
     <div className="space-y-4">
       <div className="text-center">
-        <div className="text-lg font-semibold gold-shimmer">Deposit IDPoints</div>
-        <div className="text-xs text-emerald-100/60 mt-1">Select amount to deposit via Pi payment</div>
+        <div className="text-lg font-semibold gold-shimmer">Mainnet Pi Top-Up</div>
+        <p className="text-xs text-emerald-100/60 mt-1">Choose the Pi amount. No IDPoints reward is promised by this deposit.</p>
       </div>
-
       <div className="grid grid-cols-2 gap-3">
-        {DEPOSIT_OPTIONS.map((opt) => {
-          const active = opt.idp === selected.idp;
-          return (
-            <button key={opt.idp} onClick={() => onSelect(opt)}
-              className="flex flex-col items-center rounded-xl px-3 py-4 text-white transition active:scale-[.97]"
-              style={{
-                background: active ? "linear-gradient(180deg,rgba(255,215,106,.2),rgba(86,255,118,.1))" : "rgba(5,8,6,.6)",
-                border: `1px solid ${active ? "rgba(255,215,106,.7)" : "rgba(255,215,106,.15)"}`,
-                boxShadow: active ? "0 0 18px rgba(255,215,106,.2)" : undefined,
-              }}>
-              <div className="text-xl font-bold" style={{ color: active ? "#FFD76A" : "white" }}>
-                {opt.idp.toLocaleString()} IDP
-              </div>
-              <div className="text-xs mt-1" style={{ color: active ? "#56FF76" : "rgba(255,255,255,.5)" }}>
-                {opt.pi} PI
-              </div>
-              {active && <Check className="h-4 w-4 mt-2" style={{ color: "#56FF76" }} />}
-            </button>
-          );
-        })}
+        {DEPOSIT_OPTIONS.map(opt => (
+          <button key={opt.pi} onClick={() => onSelect(opt)} aria-pressed={opt.pi === selected.pi}
+            className="rounded-xl p-4 text-white gold-border" style={{ background: opt.pi === selected.pi ? "rgba(255,215,106,.2)" : "rgba(5,8,6,.6)" }}>
+            {opt.pi} PI
+          </button>
+        ))}
       </div>
-
-      <div className="rounded-xl p-3 flex items-start gap-3"
-        style={{ background: "rgba(86,255,118,.05)", border: "1px solid rgba(86,255,118,.2)" }}>
-        <Check className="h-4 w-4 shrink-0 mt-0.5" style={{ color: "#56FF76" }} />
-        <p className="text-[11px] text-emerald-100/70 leading-relaxed">
-          Payment is processed securely. IDPoints are only credited after payment verification. Pending transactions never affect your balance.
-        </p>
-      </div>
-
+      <p className="text-xs text-emerald-100/70">Pi Balance = Mainnet Top-Up. IDR/USD are estimates / internal swap bookkeeping. Pending, cancelled and failed payments do not credit balances.</p>
+      {!available && <p role="status" className="text-xs text-amber-200">Mainnet top-up unavailable: connect the matching backend and sign in before paying.</p>}
       <div className="grid grid-cols-2 gap-3">
-        <button onClick={onCancel}
-          className="rounded-xl py-3 text-sm text-white/70 transition"
-          style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,255,255,.15)" }}>
-          Cancel
-        </button>
-        <button onClick={onProceed}
-          className="rounded-xl py-3 text-sm font-bold text-black transition active:scale-95"
-          style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
-          Proceed to Payment
-        </button>
+        <button onClick={onCancel} className="rounded-xl py-3 text-sm text-white/70 gold-border">Cancel</button>
+        <button onClick={onProceed} disabled={!available} className="rounded-xl py-3 text-sm font-bold text-black disabled:opacity-40" style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>Pay with Pi SDK</button>
       </div>
     </div>
   );

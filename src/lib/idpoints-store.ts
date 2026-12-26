@@ -210,19 +210,9 @@ export function createPendingDeposit(amount: number, note: string): string {
   return tx.id;
 }
 
-/**
- * Step 2: Confirm a pending deposit — credits balance and marks SUCCESS.
- */
-export function confirmDeposit(txId: string): boolean {
-  hydrate();
-  const tx = STATE.txs.find((t) => t.id === txId && t.status === "pending" && t.kind === "deposit");
-  if (!tx) return false;
-  const nb = Math.max(0, Math.round(STATE.balance + tx.delta));
-  write(K_BAL, nb);
-  const updatedTxs = STATE.txs.map((t) => t.id === txId ? { ...t, status: "success" as TxStatus } : t);
-  write(K_TX, updatedTxs);
-  setState({ balance: nb, txs: updatedTxs });
-  return true;
+/** Manual deposit confirmation is blocked: settlement belongs to the server ledger. */
+export function confirmDeposit(_txId: string): boolean {
+  return false;
 }
 
 /**

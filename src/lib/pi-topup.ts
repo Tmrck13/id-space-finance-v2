@@ -1,0 +1,76 @@
+/** Client orchestration only: neither SDK callbacks nor UI actions credit balances. */
+export const PI_TOPUP_ORIGIN = "https://qpkxhwijzevijjcbukfj.supabase.co";
+
+export type TopupResult = {
+  status: "completed" | "pending" | "cancelled" | "error";
+  message: string;
+  paymentId?: string;
+  txid?: string;
+};
+export type TopupRequest = { amount: number; description: string; txType: "deposit" };
+export interface TopupSDK {
+  createPayment(data: { amount: number; memo: string; metadata: Record<string, unknown> }, callbacks: {
+    onReadyForServerApproval(paymentId: string): void;
+    onReadyForServerCompletion(paymentId: string, txid: string): void;
+    onCancel(paymentId: string): void;
+    onError(error: Error): void;
+  }): unknown;
+}
+export interface TopupDependencies {
+  prepare(): Promise<{ userId: string; pi: TopupSDK }>;
+  invoke(name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>): Promise<void>;
+  verifyAndRefresh(paymentId: string, txid: string, amount: number): Promise<void>;
+}
+
+export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Promise<TopupResult> {
+  if (!Number.isFinite(req.amount) || req.amount <= 0) return { status: "error", message: "Invalid Pi amount" };
+  let prepared: Awaited<ReturnType<TopupDependencies["prepare"]>>;
+  try { prepared = await deps.prepare(); }
+  catch { return { status: "error", message: "Mainnet top-up unavailable. Check the backend connection and sign in to the matching Mainnet account." }; }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let paymentId: string | undefined;
+    let txid: string | undefined;
+    let approval: Promise<boolean> | undefined;
+    let approvedId: string | undefined;
+    let completing = false;
+    const done = (status: TopupResult["status"], message: string) => {
+      if (settled) return;
+      settled = true;
+      resolve({ status, message, paymentId, txid });
+    };
+    try {
+      Promise.resolve(prepared.pi.createPayment({ amount: req.amount, memo: req.description, metadata: { txType: req.txType } }, {
+        onReadyForServerApproval: (id) => {
+          if (settled || approval) return;
+          paymentId = id;
+          approvedId = id;
+          approval = deps.invoke("pi-payment-approve", { paymentId: id, expectedAmount: req.amount, txType: req.txType, note: req.description })
+            .then(() => true)
+            .catch(() => { done("error", "Server approval failed. Payment stopped; no balance was credited."); return false; });
+        },
+        onReadyForServerCompletion: async (id, chainTxid) => {
+          if (settled || completing) return;
+          completing = true;
+          paymentId = id;
+          txid = chainTxid;
+          if (!approval || approvedId !== id || !await approval || settled) {
+            done("pending", "Pending Verification — payment approval could not be confirmed.");
+            return;
+          }
+          try {
+            await deps.invoke("pi-payment-complete", { paymentId: id, txid: chainTxid, userId: prepared.userId, txType: req.txType, amount: req.amount, description: req.description });
+            await deps.verifyAndRefresh(id, chainTxid, req.amount);
+            done("completed", "Mainnet top-up verified. Wallet and ledger refreshed.");
+          } catch { done("pending", "Pending Verification — server settlement or wallet refresh is not confirmed. Do not pay again."); }
+        },
+        onCancel: (id) => {
+          paymentId = id;
+          done(completing ? "pending" : "cancelled", completing ? "Pending Verification — completion must be checked. Do not pay again." : "Payment cancelled. No balance was credited.");
+        },
+        onError: () => done(completing ? "pending" : "error", completing ? "Pending Verification — completion must be checked. Do not pay again." : "Pi payment failed. No balance was credited."),
+      })).catch(() => done(completing ? "pending" : "error", completing ? "Pending Verification — check settlement before paying again." : "Pi payment could not start. No balance was credited."));
+    } catch { done("error", "Pi payment could not start. No balance was credited."); }
+  });
+}
