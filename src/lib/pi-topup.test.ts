@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { runPiTopup, validateTopupFunctionResponse, type TopupDependencies, type TopupSDK } from "./pi-topup";
+import { runPiTopup, parseTopupCompletion, verifyTopupLedger, validateTopupFunctionResponse, type TopupDependencies, type TopupSDK } from "./pi-topup";
 import { confirmDeposit } from "./idpoints-store";
 
 const request = { amount: 0.74, txType: "deposit" as const, description: "Mainnet Top-Up 0.74 Pi" };
+const completion = (paymentId = "p", txid = "tx", amount = 0.74) => ({ ok: true as const, idempotent: false, status: "COMPLETED" as const, wallet_id: "wallet-1", ledger_id: "ledger-1", payment_id: paymentId, txid, tx_type: "DEPOSIT_PI" as const, amount });
 type Callbacks = Parameters<TopupSDK["createPayment"]>[1];
 function setup(action: (callbacks: Callbacks) => void | Promise<void>, overrides: Partial<TopupDependencies> = {}) {
   const deps: TopupDependencies = {
     prepare: vi.fn().mockResolvedValue({ userId: "verified-session-user", pi: { createPayment: (_data: unknown, callbacks: Callbacks) => action(callbacks) } }),
-    invoke: vi.fn().mockResolvedValue(undefined),
+    invoke: vi.fn(async (name, body) => name === "pi-payment-complete" ? completion(String(body.paymentId), String(body.txid), Number(body.amount)) : undefined),
     verifyAndRefresh: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
@@ -15,6 +16,25 @@ function setup(action: (callbacks: Callbacks) => void | Promise<void>, overrides
 }
 
 describe("Server-authoritative Pi top-up", () => {
+  it("accepts the exact supplied completion example and an idempotent retry", () => {
+    const sample = { ...completion("pi_pay_sample_0001", "txid_sample_mainnet_0001", 1.25), wallet_id: "00000000-0000-0000-0000-000000000001", ledger_id: "00000000-0000-0000-0000-000000000002" };
+    expect(parseTopupCompletion(sample, sample.payment_id, sample.txid, 1.25)).toEqual(sample);
+    expect(parseTopupCompletion({ ...sample, idempotent: true }, sample.payment_id, sample.txid, 1.25).idempotent).toBe(true);
+  });
+  it("rejects mismatched payment, chain transaction, amount, missing IDs and incomplete results", () => {
+    for (const response of [{}, { ...completion(), payment_id: "other" }, { ...completion(), txid: "other" }, { ...completion(), amount: 1.25 }, { ...completion(), ledger_id: "" }, { ...completion(), wallet_id: "" }, { ...completion(), status: "PENDING" }, { ...completion(), tx_type: "WITHDRAW" }]) {
+      expect(() => parseTopupCompletion(response, "p", "tx", 0.74)).toThrow();
+    }
+  });
+  it("requires the completion ledger to belong to the signed-in wallet with the exact Pi credit", () => {
+    const wallet = { id: "wallet-1", user_id: "member-1" };
+    const entry = { id: "ledger-1", wallet_id: "wallet-1", currency: "pi", amount: 0.74, status: "success", transaction_type: "DEPOSIT_PI" };
+    expect(() => verifyTopupLedger(completion(), wallet, "member-1", entry)).not.toThrow();
+    expect(() => verifyTopupLedger(completion(), wallet, "other-member", entry)).toThrow();
+    for (const patch of [{ id: "other" }, { wallet_id: "other" }, { amount: 1.25 }, { currency: "idpoints" }, { status: "pending" }, { transaction_type: "OTHER" }]) {
+      expect(() => verifyTopupLedger(completion(), wallet, "member-1", { ...entry, ...patch })).toThrow();
+    }
+  });
   it("requires the exact APPROVED response for the current payment", () => {
     expect(() => validateTopupFunctionResponse("pi-payment-approve", { ok: true, status: "APPROVED", paymentId: "p" }, "p")).not.toThrow();
     for (const response of [{ ok: true }, { ok: true, status: "APPROVED", paymentId: "other" }, { ok: true, status: "PENDING", paymentId: "p" }]) {
@@ -42,7 +62,7 @@ describe("Server-authoritative Pi top-up", () => {
     expect(await result).toMatchObject({ status: "completed", paymentId: "payment-a", txid: "tx-a" });
     expect(deps.invoke).toHaveBeenNthCalledWith(1, "pi-payment-approve", { paymentId: "payment-a", expectedAmount: 0.74, txType: "deposit", note: request.description });
     expect(deps.invoke).toHaveBeenNthCalledWith(2, "pi-payment-complete", { paymentId: "payment-a", txid: "tx-a", userId: "verified-session-user", txType: "deposit", amount: 0.74, description: request.description });
-    expect(deps.verifyAndRefresh).toHaveBeenCalledWith("payment-a", "tx-a", 0.74);
+    expect(deps.verifyAndRefresh).toHaveBeenCalledWith("payment-a", "tx-a", 0.74, completion("payment-a", "tx-a"));
   });
   it("stops on approval failure even if the SDK calls completion", async () => {
     const invoke = vi.fn().mockRejectedValue(new Error("approval unavailable"));

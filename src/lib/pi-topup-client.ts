@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { PI_TOPUP_ORIGIN, runPiTopup, validateTopupFunctionResponse, type TopupRequest, type TopupSDK } from "./pi-topup";
+import { PI_TOPUP_ORIGIN, runPiTopup, validateTopupFunctionResponse, verifyTopupLedger, type TopupRequest, type TopupSDK } from "./pi-topup";
 
 export function isTopupBackendConfigured(): boolean {
   // Same browser environment used by the generated client; do not alter that client.
@@ -12,12 +12,9 @@ export async function readTopupWallet() {
   if (authError || !auth.user) throw new Error("Sign in required");
   const { data: wallet, error } = await supabase.from("wallets").select("*").eq("user_id", auth.user.id).single();
   if (error) throw new Error("Wallet refresh failed");
-  const [ledger, payments] = await Promise.all([
-    supabase.from("ledger").select("*").eq("wallet_id", wallet.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50),
-    supabase.from("transactions").select("ledger_id,txid,payment_id,status,amount_pi").eq("user_id", auth.user.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50),
-  ]);
-  if (ledger.error || payments.error) throw new Error("Ledger refresh failed");
-  return { wallet, ledger: ledger.data.map(entry => ({ ...entry, txid: payments.data.find(payment => payment.ledger_id === entry.id)?.txid ?? null })) };
+  const ledger = await supabase.from("ledger").select("*").eq("wallet_id", wallet.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
+  if (ledger.error) throw new Error("Ledger refresh failed");
+  return { wallet, ledger: ledger.data.map(entry => ({ ...entry, txid: typeof (entry as Record<string, unknown>).txid === "string" ? String((entry as Record<string, unknown>).txid) : null })) };
 }
 
 /** Uses only the matching project's own session; never forwards Cloud tokens to another project. */
@@ -37,13 +34,17 @@ export function createPiTopup(req: TopupRequest, onRefresh: (snapshot: Awaited<R
       const { data, error } = await supabase.functions.invoke(name, { body });
       if (error) throw new Error("Server verification not confirmed");
       validateTopupFunctionResponse(name, data, String(body.paymentId));
+      return data;
     },
-    verifyAndRefresh: async (paymentId, txid, amount) => {
-      const payment = await supabase.from("transactions").select("ledger_id,status,amount_pi,txid").eq("user_id", userId).eq("payment_id", paymentId).eq("txid", txid).single();
-      if (payment.error || payment.data.status !== "success" || Number(payment.data.amount_pi) !== amount || !payment.data.ledger_id) throw new Error("Payment settlement not confirmed");
-      const entry = await supabase.from("ledger").select("wallet_id,currency,amount,status").eq("id", payment.data.ledger_id).single();
+    verifyAndRefresh: async (_paymentId, txid, _amount, completion) => {
+      const entry = await supabase.from("ledger").select("*").eq("id", completion.ledger_id).eq("wallet_id", completion.wallet_id).single();
       const snapshot = await readTopupWallet();
-      if (entry.error || entry.data.wallet_id !== snapshot.wallet.id || entry.data.currency !== "pi" || entry.data.status !== "success" || Number(entry.data.amount) !== amount) throw new Error("Ledger settlement not confirmed");
+      if (entry.error) throw new Error("Ledger settlement not confirmed");
+      verifyTopupLedger(completion, snapshot.wallet, userId, entry.data);
+      // The current payment's txid comes from the verified completion response.
+      const verifiedEntry = { ...entry.data, txid };
+      const listed = snapshot.ledger.some(row => row.id === completion.ledger_id);
+      snapshot.ledger = listed ? snapshot.ledger.map(row => row.id === completion.ledger_id ? verifiedEntry : row) : [verifiedEntry, ...snapshot.ledger].slice(0, 50);
       await onRefresh(snapshot);
     },
   });

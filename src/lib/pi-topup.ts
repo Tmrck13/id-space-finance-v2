@@ -8,6 +8,25 @@ export type TopupResult = {
   txid?: string;
 };
 export type TopupRequest = { amount: number; description: string; txType: "deposit" };
+export type PiTopupCompletion = {
+  ok: true; idempotent: boolean; status: "COMPLETED";
+  wallet_id: string; ledger_id: string; payment_id: string; txid: string;
+  tx_type: "DEPOSIT_PI"; amount: number;
+};
+export function parseTopupCompletion(data: unknown, paymentId: string, txid: string, amount: number): PiTopupCompletion {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid completion response");
+  const r = data as Record<string, unknown>;
+  if (r.ok !== true || r.status !== "COMPLETED" || typeof r.idempotent !== "boolean" || r.error ||
+      typeof r.wallet_id !== "string" || !r.wallet_id || typeof r.ledger_id !== "string" || !r.ledger_id ||
+      r.payment_id !== paymentId || r.txid !== txid || r.tx_type !== "DEPOSIT_PI" ||
+      typeof r.amount !== "number" || !Number.isFinite(r.amount) || r.amount !== amount) throw new Error("Completion does not match the payment");
+  return r as PiTopupCompletion;
+}
+export function verifyTopupLedger(completion: PiTopupCompletion, wallet: { id: string; user_id: string }, userId: string, entry: Record<string, unknown>): void {
+  if (wallet.user_id !== userId || wallet.id !== completion.wallet_id || entry.id !== completion.ledger_id ||
+      entry.wallet_id !== wallet.id || entry.currency !== "pi" || entry.status !== "success" ||
+      Number(entry.amount) !== completion.amount || entry.transaction_type !== completion.tx_type) throw new Error("Ledger settlement not confirmed");
+}
 /** Completion JSON is an RPC result, not necessarily an { ok: true } envelope.
  * Passing this check only permits independent ledger verification, never UI success.
  */
@@ -35,8 +54,8 @@ export interface TopupSDK {
 }
 export interface TopupDependencies {
   prepare(): Promise<{ userId: string; pi: TopupSDK }>;
-  invoke(name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>): Promise<void>;
-  verifyAndRefresh(paymentId: string, txid: string, amount: number): Promise<void>;
+  invoke(name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>): Promise<unknown>;
+  verifyAndRefresh(paymentId: string, txid: string, amount: number, completion: PiTopupCompletion): Promise<void>;
 }
 
 export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Promise<TopupResult> {
@@ -77,8 +96,9 @@ export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Pr
             return;
           }
           try {
-            await deps.invoke("pi-payment-complete", { paymentId: id, txid: chainTxid, userId: prepared.userId, txType: req.txType, amount: req.amount, description: req.description });
-            await deps.verifyAndRefresh(id, chainTxid, req.amount);
+            const response = await deps.invoke("pi-payment-complete", { paymentId: id, txid: chainTxid, userId: prepared.userId, txType: req.txType, amount: req.amount, description: req.description });
+            const completion = parseTopupCompletion(response, id, chainTxid, req.amount);
+            await deps.verifyAndRefresh(id, chainTxid, req.amount, completion);
             done("completed", "Mainnet top-up verified. Wallet and ledger refreshed.");
           } catch { done("pending", "Pending Verification — server settlement or wallet refresh is not confirmed. Do not pay again."); }
         },
