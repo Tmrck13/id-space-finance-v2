@@ -90,13 +90,6 @@ export function validateTopupFunctionResponse(
     throw new Error("Server settlement not confirmed");
   }
 }
-  const status = typeof response.status === "string" ? response.status.toUpperCase() : null;
-  if (response.ok === false || response.success === false || response.error ||
-      (status !== null && !["SUCCESS", "COMPLETED", "COMPLETE", "SETTLED"].includes(status)) ||
-      (response.paymentId !== undefined && response.paymentId !== paymentId)) {
-    throw new Error("Server settlement not confirmed");
-  }
-}
 export interface TopupSDK {
   createPayment(data: { amount: number; memo: string; metadata: Record<string, unknown> }, callbacks: {
     onReadyForServerApproval(paymentId: string): void;
