@@ -42,7 +42,7 @@ describe("Server-authoritative Pi top-up", () => {
     }
   });
   it("permits object RPC results without an ok envelope only for further ledger verification", () => {
-    expect(() => validateTopupFunctionResponse("pi-payment-complete", {}, "p")).not.toThrow();
+    expect(() => validateTopupFunctionResponse("pi-payment-complete", {}, "p")).toThrow();
     const deps = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, {
       invoke: async (name, body) => validateTopupFunctionResponse(name, name === "pi-payment-approve" ? { ok: true, status: "APPROVED", paymentId: "p" } : {}, String(body.paymentId)),
       verifyAndRefresh: vi.fn().mockRejectedValue(new Error("No verified ledger")),
