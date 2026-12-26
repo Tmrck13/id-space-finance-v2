@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCheck, Check, Flame, Gift, Loader2, Sparkles, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle } from "@/components/idspace/shell";
 import { msUntil, useServerCheckin } from "@/lib/checkin-store";
+import { isPiBrowserContext, triggerPiAd } from "@/lib/piAds";
 
 export const Route = createFileRoute("/checkin")({
   component: CheckinPage,
@@ -32,6 +33,8 @@ function CheckinPage() {
   const { signedIn, loading, error, status, claiming, claim } = useServerCheckin();
   const [confetti, setConfetti] = useState(false);
   const [tick, setTick] = useState(0);
+  const [waitingForAd, setWaitingForAd] = useState(false);
+  const claimInFlight = useRef(false);
 
   // Live countdown tick — 1s interval. Time reference is the SERVER clock
   // (nextClaimAt/serverNow), never the device clock alone.
@@ -53,8 +56,13 @@ function CheckinPage() {
   const progressPct = Math.min(100, (status.streak / cycleDays) * 100);
 
   const handleClaim = useCallback(async () => {
-    if (!canClaim || claiming) return;
+    if (!canClaim || claiming || claimInFlight.current) return;
+    claimInFlight.current = true;
+    setWaitingForAd(isPiBrowserContext());
     try {
+      // Optional, user-triggered ad only. A missing or failed ad never blocks the claim.
+      await triggerPiAd("rewarded");
+      setWaitingForAd(false);
       // The server decides day + amount; the button sends nothing.
       const res = await claim();
       if (res.claimed) {
@@ -68,6 +76,9 @@ function CheckinPage() {
       }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Claim failed. Please try again.");
+    } finally {
+      claimInFlight.current = false;
+      setWaitingForAd(false);
     }
   }, [canClaim, claiming, claim]);
 
@@ -218,7 +229,7 @@ function CheckinPage() {
             )}
             <button
               onClick={handleClaim}
-              disabled={!canClaim || claiming}
+              disabled={!canClaim || claiming || waitingForAd}
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-black transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
               style={{
                 background: "linear-gradient(90deg,#FFD76A,#56FF76,#FFD76A)",
@@ -228,8 +239,8 @@ function CheckinPage() {
                   : "none",
               }}
             >
-              {claiming ? <Loader2 className="h-4 w-4 animate-spin"/> : <Gift className="h-4 w-4"/>}
-              {claiming ? "Claiming…" : canClaim ? "Claim Reward" : signedIn ? "Come back later" : "Sign in required"}
+              {claiming || waitingForAd ? <Loader2 className="h-4 w-4 animate-spin"/> : <Gift className="h-4 w-4"/>}
+              {waitingForAd ? "Opening ad…" : claiming ? "Claiming…" : canClaim ? "Claim Reward" : signedIn ? "Come back later" : "Sign in required"}
             </button>
             {canClaim && status.nextDay === 1 && status.streak > 0 && (
               <div className="mt-2 text-[10px]" style={{ color: "#FF9F76" }}>

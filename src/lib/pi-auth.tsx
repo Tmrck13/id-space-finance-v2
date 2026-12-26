@@ -3,6 +3,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import type { PiAdsApi } from "./piAds";
 
 /* Minimal Pi SDK typing — the SDK is loaded from Pi Browser at runtime. */
 type PiAuthResult = {
@@ -15,6 +16,7 @@ type PiSDK = {
     scopes: string[],
     onIncompletePaymentFound: (payment: unknown) => void,
   ) => Promise<PiAuthResult>;
+  Ads?: PiAdsApi;
 };
 declare global {
   interface Window { Pi?: PiSDK }
