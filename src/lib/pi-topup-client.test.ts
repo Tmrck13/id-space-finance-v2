@@ -1,15 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PI_TOPUP_ORIGIN } from "./pi-topup";
 
-const mocks = vi.hoisted(() => ({ getUser: vi.fn(), from: vi.fn(), invoke: vi.fn() }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: { getUser: mocks.getUser }, from: mocks.from, functions: { invoke: mocks.invoke } } }));
+const mocks = vi.hoisted(() => ({ getUser: vi.fn(), from: vi.fn(), invoke: vi.fn(), client: vi.fn() }));
+vi.mock("./pi-mainnet-client", () => ({ getPiMainnetClient: mocks.client }));
 import { readTopupWallet, createPiTopup } from "./pi-topup-client";
 
 function rows(data: unknown, error: unknown = null) {
   return { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue({ data, error }), limit: vi.fn().mockResolvedValue({ data, error }) };
 }
 function setup() {
-  vi.stubEnv("VITE_SUPABASE_URL", PI_TOPUP_ORIGIN);
+  mocks.client.mockResolvedValue({ auth: { getUser: mocks.getUser }, from: mocks.from, functions: { invoke: mocks.invoke } });
   mocks.getUser.mockResolvedValue({ data: { user: { id: "auth-owner" } }, error: null });
   const profile = rows({ id: "auth-owner", pi_uid: "pi-owner" });
   const wallet = rows({ id: "wallet-owned", user_id: "auth-owner", pi_balance: 1.25 });
@@ -28,7 +28,7 @@ describe("Mainnet wallet session reads", () => {
     expect(result.wallet.pi_balance).toBe(1.25);
   });
   it("blocks another backend before requesting Auth or private data", async () => {
-    setup(); vi.stubEnv("VITE_SUPABASE_URL", "https://other-project.example");
+    setup(); mocks.client.mockRejectedValue(new Error("Mainnet backend connection mismatch"));
     await expect(readTopupWallet("pi-owner")).rejects.toThrow("connection mismatch");
     expect(mocks.getUser).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();

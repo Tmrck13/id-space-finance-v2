@@ -6,7 +6,8 @@
 - [x] Test approval failures, pending settlement, cancellations and manual-credit blocking; 10 unit tests and desktop/mobile blocked-connection checks passed.
 - [x] Match approval to the supplied APPROVED response and allow RPC completion objects to proceed only to independent ledger verification.
 - [x] Verify the supplied completion RPC using payment_id, txid, amount, wallet_id and ledger_id; remove top-up dependency on transactions.
-- [ ] Connect live Mainnet: waiting for matching project connection/session. Historical txid persistence/linkage beyond the current RPC response is unconfirmed. No deployment authorized.
+- [x] Configure a separate Mainnet wallet/top-up client using only a public Publishable Key; keep managed Cloud and payment functions unchanged.
+- [ ] Complete live Mainnet wallet access: waiting for a verified Mainnet Auth session/bridge. Historical txid persistence/linkage beyond the current RPC response is unconfirmed. No deployment authorized.
 - [x] Validate Pi-to-Auth session adoption and wallet ownership; expose configuration/session failures instead of silently accepting wallet login.
 - [ ] Activate external Mainnet Pi-to-Auth bridge: owner confirmed no endpoint exists; requires a server-validated identity bridge and matching client connection, not frontend token fabrication.
 - [ ] Verify external Mainnet wallets/ledger RLS: waiting for read-only access or policy definitions. No auth/RLS or complete_pi_payment changes authorized/applied.

@@ -9,5 +9,5 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 - Public `/api/public/pi/*` payment routes must verify the caller's session via `src/lib/request-auth.server.ts` and bind payments to the verified account's Pi uid — public routes bypass sign-in, so request-body identities are never trusted.
-- Pi top-up orchestration uses a separate client helper and only invokes functions when the existing client targets the requested Mainnet origin; never forward another project's session or switch managed configuration to bridge incompatible identities.
+- Pi top-ups use a lazy isolated Mainnet client with a project-scoped Auth storage key and a server-supplied public publishable key; keep the managed Cloud client unchanged and reject foreign bearers before network requests to avoid cross-project session leakage.
 - Pi wallet session adoption must reject foreign issuers before setSession, revalidate Auth via getUser, and check the RLS-visible profile Pi UID; Pi SDK identity alone is not a wallet credential.

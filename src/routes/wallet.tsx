@@ -51,13 +51,17 @@ function WalletPage() {
   const piAuth = usePiAuth();
   const queryClient = useQueryClient();
   const [topupConfigured, setTopupConfigured] = useState(false);
-  useEffect(() => { setTopupConfigured(isTopupBackendConfigured()); }, []);
+  useEffect(() => {
+    let active = true;
+    void isTopupBackendConfigured().then(configured => { if (active) setTopupConfigured(configured); });
+    return () => { active = false; };
+  }, []);
   const walletKey = ["pi-topup-wallet", account.memberId, piAuth.user?.uid ?? null];
   const hasWalletIdentity = piAuth.status === "authenticated" || account.signedIn;
   const topupWallet = useQuery({
     queryKey: walletKey,
     queryFn: () => readTopupWallet(piAuth.user?.uid),
-    enabled: topupConfigured && hasWalletIdentity && !piAuth.walletError,
+    enabled: topupConfigured && hasWalletIdentity,
     retry: false,
   });
   // Never display a local deposit as a signed-in wallet balance.
@@ -171,9 +175,9 @@ function WalletPage() {
         </div>
 
         {/* Actions */}
-        {hasWalletIdentity && (!topupConfigured || piAuth.walletError || topupWallet.error) && (
+        {hasWalletIdentity && (!topupConfigured || topupWallet.error) && (
           <p role="status" className="mt-3 text-xs text-amber-200">
-            {!topupConfigured ? "Mainnet wallet unavailable: the active backend connection does not match Mainnet." : piAuth.walletError ?? (topupWallet.error instanceof Error ? topupWallet.error.message : "Wallet verification unavailable")}
+            {!topupConfigured ? "Mainnet wallet unavailable: Mainnet Publishable Key configuration is missing or invalid." : (topupWallet.error instanceof Error ? topupWallet.error.message : "Wallet verification unavailable")}
           </p>
         )}
         <div className="glass-card p-4 mt-4">
@@ -263,7 +267,7 @@ function WalletPage() {
             onCancel={cancelDepositFlow}
             onDone={() => setDepositOpen(false)}
             result={depositResult}
-            available={topupConfigured && !!topupWallet.data && !topupWallet.error && !piAuth.walletError}
+            available={topupConfigured && !!topupWallet.data && !topupWallet.error}
           />
         </Modal>
       )}

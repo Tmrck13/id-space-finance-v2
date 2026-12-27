@@ -1,14 +1,14 @@
-import { supabase } from "@/integrations/supabase/client";
-import { PI_TOPUP_ORIGIN, runPiTopup, validateTopupFunctionResponse, verifyTopupLedger, type TopupRequest, type TopupSDK } from "./pi-topup";
+import { getPiMainnetClient } from "./pi-mainnet-client";
+import { runPiTopup, validateTopupFunctionResponse, verifyTopupLedger, type TopupRequest, type TopupSDK } from "./pi-topup";
 import { resolveWalletUser } from "./pi-wallet-session";
 
-export function isTopupBackendConfigured(): boolean {
-  // Same browser environment used by the generated client; do not alter that client.
-  return (import.meta.env["VITE_SUPABASE_URL"] ?? "").replace(/\/$/, "") === PI_TOPUP_ORIGIN;
+export async function isTopupBackendConfigured(): Promise<boolean> {
+  try { await getPiMainnetClient(); return true; }
+  catch { return false; }
 }
 
 export async function readTopupWallet(piUid?: string) {
-  if (!isTopupBackendConfigured()) throw new Error("Mainnet backend connection mismatch");
+  const supabase = await getPiMainnetClient();
   const userId = await resolveWalletUser(supabase, piUid);
   const { data: wallet, error } = await supabase.from("wallets").select("*").eq("user_id", userId).single();
   if (error) throw new Error("Wallet refresh failed");
@@ -23,13 +23,14 @@ export function createPiTopup(req: TopupRequest, onRefresh: (snapshot: Awaited<R
   let userId: string;
   return runPiTopup(req, {
     prepare: async () => {
-      if (!isTopupBackendConfigured()) throw new Error("Mainnet backend connection mismatch");
+      const supabase = await getPiMainnetClient();
       userId = await resolveWalletUser(supabase, piUid);
       const pi = typeof window !== "undefined" ? (window as unknown as { Pi?: TopupSDK }).Pi : undefined;
       if (!pi?.createPayment) throw new Error("Open in Pi Browser");
       return { userId, pi };
     },
     invoke: async (name, body) => {
+      const supabase = await getPiMainnetClient();
       if (await resolveWalletUser(supabase, piUid) !== userId) throw new Error("Wallet account changed during payment");
       const { data, error } = await supabase.functions.invoke(name, { body });
       if (error) throw new Error("Server verification not confirmed");
@@ -37,6 +38,7 @@ export function createPiTopup(req: TopupRequest, onRefresh: (snapshot: Awaited<R
       return data;
     },
     verifyAndRefresh: async (_paymentId, txid, _amount, completion) => {
+      const supabase = await getPiMainnetClient();
       const entry = await supabase.from("ledger").select("*").eq("id", completion.ledger_id).eq("wallet_id", completion.wallet_id).single();
       const snapshot = await readTopupWallet(piUid);
       if (entry.error) throw new Error("Ledger settlement not confirmed");
