@@ -17,9 +17,13 @@ export type CheckinStatus = {
   signedIn: boolean;
   canClaim: boolean;
   streak: number;
+  uninterruptedStreak?: number;
   nextDay: number;
   nextReward: number;
   cyclesCompleted: number;
+  cycleIndex?: number;
+  cycleStartDay?: number;
+  day30BonusActive?: boolean;
   idpointsBalance: number;
   lastClaimAt: string | null;
   nextClaimAt: string | null;
@@ -37,12 +41,40 @@ export type ClaimResult = CheckinStatus & {
   cycleCompleted?: boolean;
 };
 
+function normalizeStatus(raw: unknown): CheckinStatus {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Partial<CheckinStatus>;
+  const nextDay = Number(obj.nextDay ?? 1) || 1;
+  const cycleDays = Number(obj.cycleDays ?? 7) || 7;
+  const cycleIndex = Number(obj.cycleIndex ?? Math.ceil(nextDay / cycleDays)) || 1;
+  const cycleStartDay = Number(obj.cycleStartDay ?? (cycleIndex - 1) * cycleDays + 1) || 1;
+
+  return {
+    signedIn: Boolean(obj.signedIn ?? true),
+    canClaim: Boolean(obj.canClaim),
+    streak: Number(obj.streak ?? 0) || 0,
+    uninterruptedStreak: Number(obj.uninterruptedStreak ?? obj.streak ?? 0) || 0,
+    nextDay,
+    nextReward: Number(obj.nextReward ?? 0) || 0,
+    cyclesCompleted: Number(obj.cyclesCompleted ?? 0) || 0,
+    cycleIndex,
+    cycleStartDay,
+    day30BonusActive: Boolean(obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29)),
+    idpointsBalance: Number(obj.idpointsBalance ?? 0) || 0,
+    lastClaimAt: obj.lastClaimAt ?? null,
+    nextClaimAt: obj.nextClaimAt ?? null,
+    serverNow: obj.serverNow ?? new Date().toISOString(),
+    rewards: Array.isArray(obj.rewards) ? obj.rewards.map((n) => Number(n) || 0) : [],
+    cycleDays,
+    history: Array.isArray(obj.history) ? obj.history : [],
+  };
+}
+
 export const getCheckinStatus = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { data, error } = await context.supabase.rpc("daily_checkin_status");
     if (error) throw new Error(error.message);
-    return data as unknown as CheckinStatus;
+    return normalizeStatus(data);
   });
 
 export const claimDailyCheckin = createServerFn({ method: "POST" })
@@ -50,5 +82,14 @@ export const claimDailyCheckin = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const { data, error } = await context.supabase.rpc("claim_daily_checkin");
     if (error) throw new Error(error.message);
-    return data as unknown as ClaimResult;
+    const normalized = normalizeStatus(data);
+    const raw = (data && typeof data === "object" ? data : {}) as Partial<ClaimResult>;
+    return {
+      ...normalized,
+      claimed: Boolean(raw.claimed),
+      reason: raw.reason,
+      day: raw.day !== undefined ? Number(raw.day) : undefined,
+      amount: raw.amount !== undefined ? Number(raw.amount) : undefined,
+      cycleCompleted: Boolean(raw.cycleCompleted),
+    } satisfies ClaimResult;
   });
