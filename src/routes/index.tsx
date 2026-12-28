@@ -1,9 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
-  Wallet, Coins, Pickaxe, Moon,
+  Wallet, Coins, Pickaxe,
   LineChart as LineChartIcon, Gift,
-  BarChart3, RefreshCw, LayoutGrid, ChevronRight,
+  BarChart3, RefreshCw, ChevronRight,
   CheckCircle2, Users, Newspaper, Send, CreditCard, ShoppingCart,
   ArrowLeftRight, TrendingUp, TrendingDown, Crown, Trophy, Sparkles,
   PlayCircle,
@@ -12,7 +12,6 @@ import heroMosque from "@/assets/hero-mosque.jpg";
 import { AppShell, GoldRing, HexIcon, SectionTitle } from "@/components/idspace/shell";
 import { PiConverter } from "@/components/idspace/pi-converter";
 import { AnnouncementRail } from "@/components/idspace/announcements";
-import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { useSettings, useTap } from "@/lib/app-settings";
 import { useMarket } from "@/lib/market-store";
@@ -29,7 +28,6 @@ function Sparkline({ up = true, seed = 1 }: { up?: boolean; seed?: number }) {
   const pts = useMemo(() => {
     const n = 40; const arr: number[] = [];
     let v = 20 + seed;
-    // Deterministic PRNG to avoid SSR/CSR hydration mismatch.
     let s = seed * 9301 + 49297;
     const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
     for (let i = 0; i < n; i++) {
@@ -93,7 +91,6 @@ function LivePiMarket() {
   const date = now ? now.toDateString().split(" ").slice(1).join(" ") : "";
   const { fmt } = useSettings();
   const m = useMarket();
-  // No invented fallback: when the feed is unavailable we show "--" instead.
   const piUsd = m.piUsd;
   const usdIdr = m.usdIdr;
   const piIdr = piUsd * usdIdr;
@@ -195,7 +192,7 @@ function FeatureGrid() {
             <HexIcon>{f.icon}</HexIcon>
             <div className="text-[11px] gold-text">{f.label}</div>
           </>);
-          const cls = "flex flex-col items-center gap-2 transition hover:-translate-y-0.5 active:scale-95";
+          const cls = "flex flex-col items-center gap-2 transition active:scale-95";
           return f.to ? (
             <Link key={f.label} to={f.to} onClick={tap} className={cls}>{inner}</Link>
           ) : (
@@ -212,7 +209,6 @@ function Portfolio() {
   const tap = useTap();
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount();
-  // Signed-in users see the ledger-backed wallet balance.
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
   const m = useMarket();
   const idpUsd = m.usdIdr > 0 ? (balance / 9) / m.usdIdr : 0;
@@ -242,7 +238,7 @@ function Portfolio() {
         ))}
       </div>
       <Link to="/wallet" onClick={tap}
-        className="mt-3 block w-full rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98] hover:-translate-y-0.5">
+        className="mt-3 block w-full rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98]">
         Open Wallet
       </Link>
     </div>
@@ -251,7 +247,6 @@ function Portfolio() {
 
 function DailyCheckin() {
   const tap = useTap();
-  // Server-authoritative streak/eligibility — no localStorage.
   const { signedIn, status } = useServerCheckin();
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -288,7 +283,7 @@ function DailyCheckin() {
         <div className="gold-shimmer text-lg font-semibold">Up to 3,600 IDPoints</div>
       </div>
       <Link to="/checkin" onClick={tap}
-        className="mt-auto rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98] hover:-translate-y-0.5">
+        className="mt-auto rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98]">
         {canClaim ? "Claim Now" : "Open Check-In"}
       </Link>
     </div>
@@ -309,19 +304,23 @@ function QuickActions() {
       <div className="flex flex-col gap-2">
         {items.map((a) => (
           <button key={a.title}
+            type="button"
             onClick={() => { tap(); toast(`${a.title} · coming soon`); }}
-            className="flex items-center gap-3 rounded-xl p-3 text-left transition hover:-translate-y-0.5 active:scale-[.98]"
+            className="flex items-center gap-3 rounded-xl p-3 text-left transition active:scale-[.98]"
             style={{ border:"1px solid rgba(255,215,106,.15)", background:"rgba(11,26,18,.6)" }}>
             <GoldRing size={40}><span style={{color:"#FFD76A"}}>{a.icon}</span></GoldRing>
-            <div className="flex-1">
-              <div className="text-sm text-white">{a.title}</div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-white">{a.title}</span>
+                <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">Coming Soon</span>
+              </div>
               <div className="text-[11px] text-emerald-100/60">{a.sub}</div>
             </div>
             <ChevronRight className="h-4 w-4" style={{color:"#FFD76A"}}/>
           </button>
         ))}
-        <button onClick={() => { tap(); toast("All actions coming soon"); }}
-          className="mt-1 rounded-lg gold-border py-2 text-sm gold-text transition active:scale-[.98] hover:-translate-y-0.5">
+        <button type="button" onClick={() => { tap(); toast("All actions coming soon"); }}
+          className="mt-1 rounded-lg gold-border py-2 text-sm gold-text transition active:scale-[.98]">
           All Actions
         </button>
       </div>
@@ -370,43 +369,126 @@ function GlobalCommunity() {
         </svg>
       </div>
       <Link to="/community" onClick={tap}
-        className="block w-full rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98] hover:-translate-y-0.5">
+        className="block w-full rounded-lg gold-border py-2 text-sm gold-text text-center transition active:scale-[.98]">
         Join Community
       </Link>
     </div>
   );
 }
 
+interface NewsArticle {
+  id: string;
+  title: string;
+  date: string;
+  tag: string;
+  summary: string;
+  body: string;
+}
+
+const NEWS_ARTICLES: NewsArticle[] = [
+  {
+    id: "v203-mainnet-sync",
+    title: "ID•SPACE Finance v2.0.3: Sinkronisasi Mainnet & Isolasi Notifikasi",
+    date: "Dec 28, 2026",
+    tag: "v2.0.3",
+    summary: "Konfigurasi pi_network ke mainnet, pemisahan notifikasi, dan penyempurnaan modul.",
+    body: `[Ilustrasi Komunitas] Pembaruan arsitektur ID•SPACE Finance v2.0.3 menyelaraskan settings.pi_network ke mainnet serta mengisolasi notifikasi pribadi melalui public.user_notifications (RLS + trigger ledger_create_user_notification). IDPoints tetap sebagai poin loyalitas internal (bukan kripto, sekuritas, investasi, atau legal tender), dan Top-Up Pi Mainnet live ditahan menunggu server-side Pi-to-Auth bridge.`,
+  },
+  {
+    id: "idpi-2024-2025-barter-edukasi",
+    title: "Jejak Ekosistem IDPI (Akhir 2024–Des 2025): Bazar Pi Kota hingga Pelosok",
+    date: "Dec 20, 2025",
+    tag: "Ekosistem",
+    summary: "Edukasi rutin (hingga 3x/pekan lalu bulanan) & bazar barter dengan catatan on-chain.",
+    body: `[Ilustrasi Komunitas] Sejak pertengahan 2024 hingga Desember 2025, edukasi komunitas IDPI berjalan bertahap—pada fase tertentu digelar hingga 3 kali sepekan untuk literasi dompet dan etika barter, lalu beralih ke forum bulanan. Gelombang bazar Pi (barter) meluas dari kota besar hingga sentra pelosok dengan pencatatan transaksi real koin Pi di blockchain, mendorong pertumbuhan fitur ID•SPACE Finance hingga v2.0.3.`,
+  },
+  {
+    id: "v202-feature-expansion",
+    title: "Evolusi Fitur v2.0.1–v2.0.2: Super-App Komunitas & Identitas",
+    date: "Sep 15, 2026",
+    tag: "v2.0.2",
+    summary: "Perapian navigasi, alur kartu anggota, dan kesiapan integrasi Mainnet.",
+    body: `[Ilustrasi Komunitas] Melanjutkan fondasi awal 2025, ID•SPACE Finance memperluas antarmuka menjadi hub ekosistem dengan penguatan navigasi, alur ID Card, serta persiapan struktur akun sebelum rilis v2.0.3.`,
+  },
+  {
+    id: "idpi-late-2024-kickoff",
+    title: "Akhir 2024: Revisi Arsip 28 Mei 2025 & Standar Pencatatan Barter",
+    date: "Nov 30, 2024",
+    tag: "Arsip",
+    summary: "Catatan revisi yang menggantikan entri lama 28 Mei 2025 di beranda.",
+    body: `[Ilustrasi Komunitas] Entri ini merevisi arsip lama 28 Mei 2025. Sejak akhir 2024, dokumentasi bazar barter lokal dan kurikulum pionir disatukan agar transaksi komunitas tercatat rapi sebelum masuk ke iterasi v2.0.x.`,
+  },
+];
+
 function News() {
-  const { t } = useSettings();
   const tap = useTap();
-  const items = [
-    { title: "New Update ID-Space v2.0.1", date: "May 28, 2025" },
-    { title: "Lunar Mining Season 2", date: "May 27, 2025" },
-    { title: "IDPI Marketplace Launch", date: "May 25, 2025" },
-  ];
+  const [selected, setSelected] = useState<NewsArticle | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  const visibleItems = showAll ? NEWS_ARTICLES : NEWS_ARTICLES.slice(0, 3);
+
   return (
     <div className="glass-card p-4">
       <SectionTitle icon={<Newspaper className="h-4 w-4"/>} title="NEWS & ANNOUNCEMENTS"/>
       <div className="flex flex-col gap-2">
-        {items.map((n) => (
-          <button key={n.title}
-            onClick={() => { tap(); toast(n.title); }}
-            className="flex items-center gap-3 rounded-lg p-2 text-left transition hover:-translate-y-0.5 active:scale-[.98]"
-            style={{ border:"1px solid rgba(255,215,106,.12)"}}>
+        {visibleItems.map((n) => (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => { tap(); setSelected(n); }}
+            className="flex items-center gap-3 rounded-lg p-2.5 text-left transition active:scale-[.98]"
+            style={{ border:"1px solid rgba(255,215,106,.12)"}}
+          >
             <GoldRing size={34}><Newspaper className="h-3.5 w-3.5" style={{color:"#FFD76A"}}/></GoldRing>
-            <div className="flex-1">
-              <div className="text-sm text-white">{n.title}</div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm text-white">{n.title}</span>
+                <span className="shrink-0 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">{n.tag}</span>
+              </div>
               <div className="text-[11px] text-emerald-100/50">{n.date}</div>
+              <div className="mt-0.5 line-clamp-1 text-[11px] text-emerald-100/70">{n.summary}</div>
+              <div className="mt-0.5 text-[10px] text-amber-300">Baca selengkapnya</div>
             </div>
-            <ChevronRight className="h-4 w-4" style={{color:"#FFD76A"}}/>
+            <ChevronRight className="h-4 w-4 shrink-0" style={{color:"#FFD76A"}}/>
           </button>
         ))}
-        <button onClick={() => { tap(); toast(t("toast.viewAllNews")); }}
-          className="mt-1 rounded-lg gold-border py-2 text-sm gold-text transition active:scale-[.98] hover:-translate-y-0.5">
-          View All News
+        <button
+          type="button"
+          onClick={() => { tap(); setShowAll((v) => !v); }}
+          className="mt-1 rounded-lg gold-border py-2 text-sm gold-text transition active:scale-[.98]"
+        >
+          {showAll ? "Show Less" : "View All News"}
         </button>
       </div>
+
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="max-h-[82dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-amber-400/40 bg-[#0b1a12] p-5 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-xs text-amber-300">{selected.tag} · {selected.date}</div>
+                <h3 className="mt-1 text-base font-semibold leading-snug">{selected.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="rounded-lg border border-white/20 px-2.5 py-1 text-xs text-white/80"
+              >
+                Tutup
+              </button>
+            </div>
+            <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-emerald-50/90">
+              {selected.body}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
