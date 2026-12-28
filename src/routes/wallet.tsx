@@ -38,43 +38,6 @@ const PI_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
 const normalizePiAddress = (v: string) => v.trim().toUpperCase();
 const isValidPiAddress = (v: string) => PI_ADDRESS_RE.test(normalizePiAddress(v));
 
-interface MinimalSupabaseClient {
-  auth: {
-    getUser: () => Promise<{ data: { user: { id: string } | null }; error: unknown }>;
-  };
-  from: (table: string) => {
-    select: (cols: string) => {
-      eq: (col: string, val: string) => {
-        maybeSingle: () => Promise<{ data: unknown; error: unknown }>;
-      };
-    };
-    update: (values: Record<string, unknown>) => {
-      eq: (col: string, val: string) => Promise<{ error: unknown }>;
-    };
-  };
-}
-
-async function resolveSupabaseClient(): Promise<MinimalSupabaseClient | null> {
-  const candidates = [
-    "@/lib/supabase",
-    "@/lib/supabase-client",
-    "@/integrations/supabase/client",
-  ];
-  for (const path of candidates) {
-    try {
-      const mod = (await import(/* @vite-ignore */ path)) as {
-        supabase?: MinimalSupabaseClient;
-        supabaseClient?: MinimalSupabaseClient;
-      };
-      const client = mod.supabase ?? mod.supabaseClient;
-      if (client?.auth && client?.from) return client;
-    } catch {
-      // Lanjut ke kandidat berikutnya
-    }
-  }
-  return null;
-}
-
 /* ---- Deposit amounts ---- */
 const DEPOSIT_OPTIONS = [
   { idp: 1000, pi: 0.74 },
@@ -97,11 +60,15 @@ function WalletPage() {
     void isTopupBackendConfigured().then(configured => { if (active) setTopupConfigured(configured); });
     return () => { active = false; };
   }, []);
-  const walletKey = ["pi-topup-wallet", account.memberId, piAuth.user?.uid ?? null];
-  const hasWalletIdentity = piAuth.status === "authenticated" || account.signedIn;
+
+  const piUid = piAuth.user?.uid ?? null;
+  const isPiSignedIn = piAuth.status === "authenticated" && Boolean(piUid);
+
+  const walletKey = ["pi-topup-wallet", account.memberId, piUid];
+  const hasWalletIdentity = isPiSignedIn || account.signedIn;
   const topupWallet = useQuery({
     queryKey: walletKey,
-    queryFn: () => readTopupWallet(piAuth.user?.uid),
+    queryFn: () => readTopupWallet(piUid ?? undefined),
     enabled: topupConfigured && hasWalletIdentity,
     retry: false,
   });
@@ -137,30 +104,29 @@ function WalletPage() {
   const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        const client = await resolveSupabaseClient();
-        if (!client || !active) return;
-        const { data: { user } } = await client.auth.getUser();
-        if (!user || !active) return;
-        const { data } = await client
-          .from("profiles")
-          .select("pi_wallet_address")
-          .eq("id", user.id)
-          .maybeSingle();
-        const row = data as { pi_wallet_address?: unknown } | null;
-        const addr = typeof row?.pi_wallet_address === "string" ? normalizePiAddress(row.pi_wallet_address) : "";
-        if (active && addr) {
-          setSavedAddress(addr);
-          setAddressInput(addr);
-        }
-      } catch { /* ignore */ }
-    })();
-    return () => { active = false; };
-  }, []);
+    if (!piUid) {
+      setSavedAddress("");
+      setAddressInput("");
+      return;
+    }
+    try {
+      const cached = localStorage.getItem(`idspace_pi_wallet_${piUid}`);
+      if (cached && isValidPiAddress(cached)) {
+        const normalized = normalizePiAddress(cached);
+        setSavedAddress(normalized);
+        setAddressInput(normalized);
+      }
+    } catch { /* ignore */ }
+  }, [piUid]);
 
-  const savePiAddress = async () => {
+  const addressValid = isValidPiAddress(addressInput);
+  const canSaveAddress = isPiSignedIn && addressValid && !savingAddress;
+
+  const savePiAddress = () => {
+    if (!isPiSignedIn || !piUid) {
+      toast.error("Silakan Sign In dengan autentikasi Pi terlebih dahulu.");
+      return;
+    }
     const normalized = normalizePiAddress(addressInput);
     if (!isValidPiAddress(normalized)) {
       toast.error("Alamat dompet Pi harus diawali G dan terdiri dari 56 karakter.");
@@ -168,28 +134,11 @@ function WalletPage() {
     }
     setSavingAddress(true);
     try {
-      const client = await resolveSupabaseClient();
-      if (!client) {
-        toast.error("Klien Supabase belum tersedia di aplikasi ini.");
-        return;
-      }
-      const { data: { user }, error: authErr } = await client.auth.getUser();
-      if (authErr || !user) {
-        toast.error("Silakan masuk akun terlebih dahulu untuk menyimpan alamat.");
-        return;
-      }
-      const { error } = await client
-        .from("profiles")
-        .update({ pi_wallet_address: normalized })
-        .eq("id", user.id);
-      if (error) {
-        toast.error("Gagal menyimpan alamat dompet. Coba lagi.");
-        return;
-      }
+      localStorage.setItem(`idspace_pi_wallet_${piUid}`, normalized);
       setSavedAddress(normalized);
       setAddressInput(normalized);
       setWithdrawAddress(normalized);
-      toast.success("Alamat dompet Pi tersimpan.");
+      toast.success("Alamat dompet Pi tersimpan untuk akun Pi ini.");
     } finally {
       setSavingAddress(false);
     }
@@ -212,7 +161,7 @@ function WalletPage() {
         queryClient.setQueryData(walletKey, snapshot);
         await queryClient.invalidateQueries({ queryKey: ["my-account"] });
         await queryClient.invalidateQueries({ queryKey: ["checkin-status"] });
-      }, piAuth.user?.uid);
+      }, piUid ?? undefined);
       setDepositResult(result);
       setDepositStep("result");
       if (result.status === "completed") toast.success(result.message);
@@ -251,8 +200,6 @@ function WalletPage() {
     }, 5000);
   };
 
-  const addressValid = isValidPiAddress(addressInput);
-
   return (
     <AppShell active="Wallet">
       <div className="mx-auto max-w-4xl min-w-0">
@@ -281,36 +228,53 @@ function WalletPage() {
         <div className="glass-card p-4 mt-4 space-y-2.5">
           <SectionTitle icon={<BookmarkCheck className="h-4 w-4"/>} title="PI WALLET ADDRESS"/>
           <p className="text-xs text-emerald-100/70">
-            Ikatan alamat referensi akun (56 karakter diawali <span className="font-mono text-amber-200">G</span>). Tidak memicu transfer saldo live.
+            {isPiSignedIn
+              ? "Tempel alamat dompet Pi Anda (56 karakter diawali G), lalu klik Simpan Alamat."
+              : "Silakan Sign In dengan autentikasi Pi terlebih dahulu untuk menempel dan menyimpan alamat dompet."}
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
               value={addressInput}
+              disabled={!isPiSignedIn}
               onChange={(e) => setAddressInput(normalizePiAddress(e.target.value))}
-              placeholder="G... (56 karakter)"
+              placeholder={isPiSignedIn ? "G... (56 karakter)" : "Sign In dengan Pi dulu…"}
               maxLength={56}
-              className="min-w-0 flex-1 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-mono text-white outline-none"
+              className="min-w-0 flex-1 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-mono text-white outline-none disabled:opacity-40 disabled:cursor-not-allowed"
               style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}
             />
             <button
               type="button"
-              onClick={() => void savePiAddress()}
-              disabled={!addressValid || savingAddress}
-              className="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
-              style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
+              onClick={savePiAddress}
+              disabled={!canSaveAddress}
+              className="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
+              style={{
+                background: canSaveAddress
+                  ? "linear-gradient(90deg,#FFD76A,#56FF76)"
+                  : "rgba(255,255,255,.15)",
+              }}
             >
               {savingAddress ? "Menyimpan…" : "Simpan Alamat"}
             </button>
           </div>
-          {addressInput.length > 0 && !addressValid && (
+          {isPiSignedIn && addressInput.length > 0 && !addressValid && (
             <p className="text-[11px]" style={{ color: "#FF9F76" }}>
               Format alamat belum valid (harus diawali G, huruf/angka Base32, tepat 56 karakter).
             </p>
           )}
           {savedAddress && (
-            <p className="text-[11px] text-emerald-200/80 break-all font-mono">
-              Tersimpan: {savedAddress}
-            </p>
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] text-emerald-200/80 break-all font-mono">
+                Tersimpan: {savedAddress}
+              </p>
+              <button
+                type="button"
+                onClick={openDeposit}
+                className="w-full rounded-xl py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95"
+                style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
+              >
+                Buy with Pi → IDPoints
+              </button>
+            </div>
           )}
         </div>
 
