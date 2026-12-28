@@ -29,6 +29,14 @@ function fmtCountdown(ms: number) {
   return `${h}:${m}:${sec}`;
 }
 
+function stripCycleRpText(text: string): string {
+  return text
+    .replace(/\s*·?\s*Full 7-day cycle\s*=\s*9\.?000\s*IDPoints\s*\([^)]*Rp\s*1\.?000[^)]*\)/gi, "")
+    .replace(/\s*\([^)]*Rp[^)]*\)/gi, "")
+    .replace(/\s*9\.?000\s*idpoints\s*=?\s*rp\.?\s*1\.?000/gi, "")
+    .trim();
+}
+
 function CheckinPage() {
   const { signedIn, loading, error, status, claiming, claim } = useServerCheckin();
   const [confetti, setConfetti] = useState(false);
@@ -46,7 +54,7 @@ function CheckinPage() {
   const rewards = status.rewards?.length ? status.rewards : [180, 360, 540, 900, 1350, 2070, 3600];
   const cycleDays = status.cycleDays || 7;
   const total = useMemo(() => rewards.reduce((a, b) => a + b, 0), [rewards]);
-  const idrValue = Math.floor(total / 9);
+  const subtitleText = `Claim every day · Full 7-day cycle = ${total.toLocaleString()} IDPoints`;
   const nextReward = Number(status.nextReward || 0);
   const msLeft = useMemo(
     () => msUntil(status.nextClaimAt, status.serverNow),
@@ -88,8 +96,8 @@ function CheckinPage() {
         <div className="mb-4 text-center">
           <div className="text-[11px] tracking-[.4em] gold-text uppercase">IDPI • Rewards</div>
           <h1 className="mt-1 font-display text-3xl gold-shimmer">Daily Check-In</h1>
-          <p className="mt-2 text-xs text-emerald-100/60">
-            Claim every day · Full 7-day cycle = <span className="gold-text">{total.toLocaleString()} IDPoints</span> (≈ Rp{idrValue.toLocaleString()})
+          <p className="mt-1 text-xs text-emerald-100/70">
+            {stripCycleRpText(subtitleText) || "Claim every day"}
           </p>
         </div>
 
