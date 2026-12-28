@@ -7,11 +7,8 @@ import { usePiAuth } from "@/lib/pi-auth";
 const PI_ADDRESS_REGEX = /^G[A-Z2-7]{55}$/;
 
 export function PiWalletAddress() {
-  const { user } = usePiAuth();
-  const wallet = usePiWalletAddress(user?.uid);
-  const [draft, setDraft] = useState("");
-  const [editing, setEditing] = useState(false);
-
+  return null;
+}
   useEffect(() => {
     if (wallet.address && !editing) {
       setDraft(wallet.address);
