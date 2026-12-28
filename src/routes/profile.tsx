@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   User, Edit3, CreditCard, Crown, Wallet, Shield, Lock, Bell,
   Globe, Moon, HelpCircle, MessageCircle, FileText, ChevronRight,
@@ -11,6 +11,11 @@ import { useSettings, useTap, LANGS } from "@/lib/app-settings";
 import { useIdpointsBalance } from "@/lib/idpoints-store";
 import { useAccount } from "@/lib/account-store";
 import avatar from "@/assets/avatar.jpg";
+import { REPUTATION_TIERS, reputationProgress } from "@/lib/membership-progression";
+import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
+import { MemberCardDialog, MemberScannerDialog } from "@/components/idspace/member-card";
+import { memberPayload } from "@/lib/member-card";
+import { usePiAuth } from "@/lib/pi-auth";
 
 export const Route = createFileRoute("/profile")({
   component: ProfilePage,
@@ -18,15 +23,19 @@ export const Route = createFileRoute("/profile")({
     meta: [
       { title: "Profile — IDPI" },
       { name: "description", content: "Your ID·SPACE Finance profile, membership, and settings." },
+      { property: "og:title", content: "Profile — ID•SPACE Finance" },
+      { property: "og:description", content: "Membership progression, internal member card and Pi wallet information." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
 });
 
 /* Membership levels in order */
-const MEMBERSHIP_LEVELS = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "VIP", "Administrator"];
+const MEMBERSHIP_LEVELS = REPUTATION_TIERS.map(tier => tier.name);
 const LEVEL_COLORS: Record<string, string> = {
-  Bronze: "#CD7F32", Silver: "#C0C0C0", Gold: "#FFD76A",
-  Platinum: "#E5E4E2", Diamond: "#B9F2FF", VIP: "#56FF76", Administrator: "#FF9F76",
+  Explorer: "#56FF76", Pioneer: "#8AE8A2", Builder: "#FFD76A",
+  Visionary: "#E5E4E2", Legend: "#FFD76A",
 };
 
 /**
@@ -41,7 +50,7 @@ const DEMO_USER = {
   memberId: "—",
   walletAddress: "—",
   fullWallet: "",
-  membership: "Bronze",
+  membership: "Explorer",
   level: 1,
   rank: "Member",
   registeredAt: "—",
@@ -56,9 +65,10 @@ function ProfilePage() {
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount();
   const [section, setSection] = useState<Section>("overview");
-  const [copied, setCopied] = useState(false);
   const [editName, setEditName] = useState<string | null>(null);
 
+  const reputationReady = account.signedIn && !account.loading && !account.error;
+  const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
   // Real identity wins over the placeholder shape whenever a session exists.
   const user = account.signedIn
     ? {
@@ -66,28 +76,19 @@ function ProfilePage() {
         name: editName ?? account.displayName,
         username: account.username ? `@${account.username}` : "—",
         memberId: account.memberId ?? "—",
-        membership: account.membership,
+        membership: REPUTATION_TIERS[progression.current]!.name,
+        level: progression.current + 1,
         piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
       }
     : { ...DEMO_USER, name: editName ?? DEMO_USER.name, piBalance: "Unavailable" };
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
 
-  const copyAddress = async () => {
-    try {
-      if (!user.fullWallet) { toast.error("No wallet address on file yet"); return; }
-      await navigator.clipboard.writeText(user.fullWallet);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-      toast.success(t("common.copied"));
-    } catch { toast.error("Copy failed"); }
-  };
-
   const renderSection = () => {
     switch (section) {
       case "edit": return <EditProfile name={user.name} setName={setEditName} onBack={() => setSection("overview")} />;
       case "card": return <IslamicCard user={user} balance={balance} onBack={() => setSection("overview")} />;
-      case "membership": return <MembershipSection user={user} balance={balance} onBack={() => setSection("overview")} />;
-      case "wallet": return <WalletSection user={user} balance={balance} copied={copied} onCopy={copyAddress} onBack={() => setSection("overview")} />;
+      case "membership": return <MembershipSection user={user} balance={balance} ready={reputationReady} onBack={() => setSection("overview")} />;
+      case "wallet": return <WalletSection user={user} balance={balance} onBack={() => setSection("overview")} />;
       case "security": return <SecuritySection onBack={() => setSection("overview")} />;
       case "help": return <HelpSection onBack={() => setSection("overview")} />;
       case "about": return <AboutSection onBack={() => setSection("overview")} />;
@@ -288,8 +289,17 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
   const { t } = useSettings();
   const tap = useTap();
   const memberColor = LEVEL_COLORS[user.membership] ?? "#FFD76A";
-  const qrData = encodeURIComponent(`IDPI:${user.memberId}:${user.walletAddress}`);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?data=${qrData}&size=120x120&bgcolor=0B1A12&color=FFD76A&margin=8`;
+  const { user: piUser } = usePiAuth();
+  const [cardOpen, setCardOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const uid = piUser?.uid ?? (user.memberId !== "—" ? user.memberId : "");
+  const username = piUser?.username ?? user.username.replace(/^@/, "");
+  useEffect(() => {
+    let alive = true; setQrUrl(null);
+    if (uid && username !== "—") void import("qrcode").then(qr => qr.toDataURL(memberPayload(uid, username), { width: 240, margin: 4 })).then(url => { if (alive) setQrUrl(url); }).catch(() => {});
+    return () => { alive = false; };
+  }, [uid, username]);
 
   return (
     <>
@@ -300,7 +310,7 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
         <div className="rounded-[18px] p-5 relative overflow-hidden"
           style={{ background: "linear-gradient(160deg, #0B1A12, #050806)" }}>
           {/* Islamic pattern overlay */}
-          <svg className="absolute inset-0 h-full w-full opacity-[.04]" xmlns="http://www.w3.org/2000/svg">
+          <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-[.04]" xmlns="http://www.w3.org/2000/svg">
             <defs>
               <pattern id="card-pat" width="60" height="60" patternUnits="userSpaceOnUse">
                 <path d="M30 0 L60 30 L30 60 L0 30 Z M30 8 L52 30 L30 52 L8 30 Z" fill="none" stroke="#FFD76A" strokeWidth="0.8" />
@@ -330,8 +340,8 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
                 </span>
               </div>
             </div>
-            <img src={qrUrl} alt="QR Code" className="h-[72px] w-[72px] rounded-lg"
-              style={{ border: `1px solid ${memberColor}40` }} />
+            {qrUrl && <img src={qrUrl} alt="QR Code" width={72} height={72} className="h-[72px] w-[72px] shrink-0 rounded-lg"
+              style={{ border: `1px solid ${memberColor}40` }} />}
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-xs mb-3">
@@ -356,80 +366,54 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
         </div>
       </div>
 
-      <button
-        onClick={() => { tap(); toast(t("toast.comingSoon")); }}
-        className="w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95"
-        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
-      >
-        <QrCode className="inline h-4 w-4 mr-2" />
-        Download Card
+      <button type="button" disabled={!qrUrl} onClick={() => setCardOpen(true)}
+        className="relative z-10 w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95 disabled:opacity-50"
+        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
+        <QrCode className="inline h-4 w-4 mr-2" />Unduh PNG
       </button>
+      {!uid && <p className="mt-2 text-xs text-emerald-100/70">Masuk untuk menyiapkan ID Card.</p>}
+      <button className="mt-3 w-full rounded-xl gold-border py-3 gold-text" onClick={() => setScannerOpen(true)}>Scan QR / Pilih dari Galeri</button>
+      <MemberCardDialog open={cardOpen} onOpenChange={setCardOpen} uid={uid} username={username}/>
+      <MemberScannerDialog open={scannerOpen} onOpenChange={setScannerOpen}/>
+
     </>
   );
 }
 
 /* ---- Membership Section ---- */
-function MembershipSection({ user, balance, onBack }: { user: typeof DEMO_USER; balance: number; onBack: () => void }) {
+function MembershipSection({ user, balance, ready, onBack }: { user: typeof DEMO_USER; balance: number; ready: boolean; onBack: () => void }) {
   const { t } = useSettings();
-  const tap = useTap();
-  const currentIdx = MEMBERSHIP_LEVELS.indexOf(user.membership);
-
-  return (
-    <>
-      <BackHeader title={t("profile.membership")} onBack={onBack} />
-      <div className="glass-card p-5 mb-4 text-center">
-        <Crown className="mx-auto h-10 w-10 mb-2" style={{ color: LEVEL_COLORS[user.membership] }} />
-        <div className="text-xl font-semibold text-white">{user.membership} Member</div>
-        <div className="text-sm text-emerald-200/60">Level {user.level} · {user.rank}</div>
-        <div className="mt-3 text-2xl font-bold gold-shimmer">{balance.toLocaleString()} IDPoints</div>
+  const growth = reputationProgress(ready ? balance : 0);
+  return <>
+    <BackHeader title={t("profile.membership")} onBack={onBack} />
+    <div className="glass-card mb-4 space-y-3 p-5 text-center">
+      <Crown className="mx-auto h-10 w-10 gold-text"/>
+      <div className="text-xl font-semibold text-white">{ready ? `${user.membership} Member` : "Progres belum tersedia"}</div>
+      <div className="text-sm text-emerald-100/70">{ready ? `${growth.points.toLocaleString("id-ID")} poin reputasi · IDPoints terverifikasi` : "Memerlukan saldo IDPoints akun terverifikasi."}</div>
+      <div className="flex justify-between text-xs gold-text"><span>Pertumbuhan reputasi</span><span>{ready ? `${Math.floor(growth.percent)}%` : "—"}</span></div>
+      <div role="progressbar" aria-label="Pertumbuhan reputasi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ready ? Math.floor(growth.percent) : 0} aria-valuetext={ready ? `${Math.floor(growth.percent)}%` : "Belum tersedia"} className="h-2 overflow-hidden rounded-full bg-emerald-100/10">
+        <div className="h-full rounded-full" style={{ width: `${ready ? growth.percent : 0}%`, background: "linear-gradient(90deg,#56FF76,#FFD76A)" }}/>
       </div>
-
-      <div className="glass-card p-4 mb-4">
-        <SectionTitle icon={<Crown className="h-4 w-4" />} title="Membership Tiers" />
-        <div className="space-y-2">
-          {MEMBERSHIP_LEVELS.map((lvl, i) => {
-            const isCurrent = i === currentIdx;
-            const isPast = i < currentIdx;
-            const color = LEVEL_COLORS[lvl];
-            return (
-              <div key={lvl} className="flex items-center gap-3 rounded-xl px-3 py-2.5"
-                style={{
-                  background: isCurrent ? `${color}18` : "rgba(5,8,6,.5)",
-                  border: `1px solid ${isCurrent ? color + "60" : "rgba(255,215,106,.12)"}`,
-                }}>
-                <div className="grid h-8 w-8 place-items-center rounded-full"
-                  style={{ background: `${color}20`, border: `1px solid ${color}60` }}>
-                  {isPast || isCurrent
-                    ? <Check className="h-4 w-4" style={{ color }} />
-                    : <Star className="h-4 w-4 opacity-30" style={{ color }} />}
-                </div>
-                <div className="flex-1">
-                  <div className="text-sm font-medium" style={{ color: isCurrent ? color : "rgba(255,255,255,.7)" }}>
-                    {lvl}
-                    {isCurrent && <span className="ml-2 text-[10px] font-normal opacity-70">· Current</span>}
-                  </div>
-                </div>
-                {Array.from({ length: i + 1 }).map((_, si) => (
-                  <Star key={si} className="h-2.5 w-2.5 fill-current" style={{ color: `${color}${isCurrent || isPast ? "ff" : "30"}` }} />
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <button onClick={() => { tap(); toast(t("toast.comingSoon")); }}
-        className="w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95 mb-4"
-        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
-        Upgrade Membership
-      </button>
-    </>
-  );
+      {ready && <p className="text-xs text-emerald-100/70">{growth.evaluationPending ? "Ambang Legend tercapai · Menunggu evaluasi" : `Menuju ${growth.next?.name ?? "Legend"}: ${growth.next?.threshold.toLocaleString("id-ID") ?? "50.000"} poin`}</p>}
+      <p className="text-[10px] text-emerald-100/50">0 / 1.000 / 5.000 / 15.000 / 50.000 · Legend memerlukan evaluasi. Indikator tidak mengubah hak akun.</p>
+    </div>
+    <div className="glass-card p-4 mb-4">
+      <SectionTitle icon={<Crown className="h-4 w-4" />} title="Membership Tiers" />
+      <div className="space-y-2">{REPUTATION_TIERS.map((tier, i) => {
+        const active = ready && i <= growth.current;
+        return <div key={tier.name} className="flex min-w-0 items-center gap-3 rounded-xl gold-border bg-black/20 p-3">
+          {active ? <Check className="h-4 w-4 shrink-0 text-emerald-300"/> : <Lock className="h-4 w-4 shrink-0 text-emerald-100/40"/>}
+          <div className="min-w-0 flex-1"><div className="text-sm gold-text">{tier.name}</div><div aria-label={`${i + 1} bintang`} className="gold-text">{"★".repeat(i + 1)}</div></div>
+          <span className="shrink-0 text-xs text-emerald-100/70">{active ? "Aktif" : "Terkunci"}</span>
+        </div>;
+      })}</div>
+    </div>
+  </>;
 }
 
 /* ---- Pi Wallet Section ---- */
-function WalletSection({ user, balance, copied, onCopy, onBack }: {
-  user: typeof DEMO_USER; balance: number; copied: boolean; onCopy: () => void; onBack: () => void;
+function WalletSection({ user, balance, onBack }: {
+  user: typeof DEMO_USER; balance: number; onBack: () => void;
 }) {
   const { t } = useSettings();
   return (
@@ -446,18 +430,8 @@ function WalletSection({ user, balance, copied, onCopy, onBack }: {
           <div className="text-3xl font-mono font-bold text-white">{balance.toLocaleString()} IDP</div>
           <div className="mt-1 text-xs text-emerald-100/50">≈ Rp{Math.floor(balance / 9).toLocaleString()}</div>
         </div>
-        <div className="glass-card p-4">
-          <SectionTitle icon={<Lock className="h-4 w-4" />} title={t("profile.walletAddressLabel")} />
-          <div className="flex items-center gap-2 rounded-lg px-3 py-2"
-            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.2)" }}>
-            <span className="flex-1 text-xs font-mono text-emerald-100/70 truncate">{user.fullWallet}</span>
-            <button onClick={onCopy}
-              className="shrink-0 grid h-7 w-7 place-items-center rounded-lg transition active:scale-90"
-              style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.3)" }}>
-              {copied ? <Check className="h-3.5 w-3.5" style={{ color: "#56FF76" }} /> : <Copy className="h-3.5 w-3.5" style={{ color: "#FFD76A" }} />}
-            </button>
-          </div>
-        </div>
+        <PiWalletAddress/>
+
       </div>
     </>
   );

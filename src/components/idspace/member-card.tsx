@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Download, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { copyMemberText, memberPayload, parseMemberPayload } from "@/lib/member-card";
+import { copyMemberText, memberPayload, parseMemberPayload, memberPngBlob, deliverMemberPng, decodeMemberImage } from "@/lib/member-card";
 
 export function MemberCopyButton({ value, label, showLabel = false }: { value: string; label: string; showLabel?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -13,7 +13,7 @@ export function MemberCopyButton({ value, label, showLabel = false }: { value: s
     setCopied(true); toast.success("Tersalin");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1800);
-  }}>{copied ? <Check className="h-4 w-4"/> : <Copy className="h-4 w-4"/>}{showLabel && <span className="text-sm">{label}</span>}</button>;
+  }}>{copied ? <Check className="h-4 w-4"/> : <Copy className="h-4 w-4"/>}{showLabel && <span className="text-sm">{copied ? "Tersalin" : label}</span>}<span className="sr-only" aria-live="polite">{copied ? "Tersalin" : ""}</span></button>;
 }
 
 export function MemberIdentityRow({ label, value, mono = false, copy = false, accent }: { label: string; value: string; mono?: boolean; copy?: boolean; accent?: string }) {
@@ -29,13 +29,15 @@ const modalClass = "mx-auto flex w-[calc(100%_-_2rem)] max-w-md min-w-0 max-h-[9
 export function MemberCardDialog({ open, onOpenChange, uid, username }: { open: boolean; onOpenChange: (open: boolean) => void; uid: string; username: string }) {
   const payload = memberPayload(uid, username);
   const [png, setPng] = useState<string | null>(null);
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setPng(null); setError(false);
+    setPng(null); setBlob(null); setError(false);
     void import("qrcode").then(qr => qr.toDataURL(payload, { width: 768, margin: 4, errorCorrectionLevel: "M", color: { dark: "#050806", light: "#FFFFFF" } })).then(url => {
       if (!cancelled) setPng(url);
+      return memberPngBlob(url).then(value => { if (!cancelled) setBlob(value); });
     }).catch(() => { if (!cancelled) setError(true); });
     return () => { cancelled = true; };
   }, [open, payload]);
@@ -50,11 +52,14 @@ export function MemberCardDialog({ open, onOpenChange, uid, username }: { open: 
     <MemberIdentityRow label="Pi UID" value={uid} mono copy/>
     <div className="min-w-0 break-all font-mono text-[10px] text-emerald-100/70">{payload}</div>
     <MemberCopyButton value={payload} label="Salin Payload" showLabel/>
-    <button disabled={!png} className="flex items-center justify-center gap-2 rounded-xl gold-border py-3 gold-text disabled:opacity-50" onClick={() => {
-      if (!png) return;
-      const a = document.createElement("a"); a.href = png; a.download = "IDPI-member-v2.0.3.png"; document.body.appendChild(a); a.click(); a.remove();
+    <button type="button" disabled={!blob} className="relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-xl gold-border py-3 gold-text disabled:opacity-50" onClick={async () => {
+      if (!blob) return;
+      const result = await deliverMemberPng(blob, payload);
+      if (result === "copied") toast("Unduhan diblokir atau dibatalkan. Payload tersalin.");
+      else if (result === "failed") toast.error("Unduhan gagal. Gunakan Salin Payload atau salin teks manual.");
+      else if (result === "download") toast("Jika file tidak muncul, gunakan Salin Payload di bawah.");
     }}><Download className="h-4 w-4"/>Unduh PNG</button>
-    {png && <a href={png} target="_blank" rel="noreferrer" className="text-center text-xs text-emerald-100/70">Buka PNG untuk menyimpan jika unduhan diblokir</a>}
+    <MemberCopyButton value={payload} label="Salin Payload jika Unduhan di Blokir" showLabel/>
   </DialogContent></Dialog>;
 }
 
@@ -66,9 +71,11 @@ export function MemberScannerDialog({ open, onOpenChange }: { open: boolean; onO
   const [result, setResult] = useState<ReturnType<typeof parseMemberPayload>>(null);
   const [camera, setCamera] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [decoding, setDecoding] = useState(false);
+  const gallery = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   useEffect(() => {
-    if (open) { setRaw(""); setResult(null); setCamera(false); setStarting(false); setMessage("Tekan Aktifkan Kamera atau tempel payload QR di bawah."); }
+    if (open) { setRaw(""); setResult(null); setCamera(false); setStarting(false); setDecoding(false); setMessage("Tekan Aktifkan Kamera, pilih galeri, atau tempel payload QR di bawah."); }
     return () => { generation.current++; stopCamera.current(); };
   }, [open]);
   function validate(value: string) {
@@ -118,10 +125,18 @@ export function MemberScannerDialog({ open, onOpenChange }: { open: boolean; onO
     <video ref={video} muted playsInline aria-label="Kamera QR" className={camera || starting ? "aspect-square w-full rounded-xl bg-black object-cover" : "hidden"}/>
     <button disabled={starting || camera} className="flex items-center justify-center gap-2 rounded-xl gold-border py-3 gold-text disabled:opacity-50" onClick={() => void startCamera()}><Camera className="h-4 w-4"/>{starting ? "Mengaktifkan Kamera…" : "Aktifkan Kamera"}</button>
     {camera && <button className="text-sm gold-text" onClick={() => { generation.current++; stopCamera.current(); setCamera(false); }}>Matikan Kamera</button>}
+    <input ref={gallery} type="file" accept="image/*" aria-label="Gambar QR dari Galeri" className="sr-only" onChange={async e => {
+      const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
+      const current = ++generation.current; stopCamera.current(); setCamera(false); setStarting(false); setDecoding(true); setResult(null); setRaw("");
+      try { const value = await decodeMemberImage(file); if (current === generation.current) validate(value); }
+      catch (error) { if (current === generation.current) setMessage(error instanceof Error ? error.message : "Gambar buram atau tidak terbaca. Pilih gambar lebih tajam."); }
+      finally { if (current === generation.current) setDecoding(false); }
+    }}/>
+    <button disabled={decoding} className="rounded-xl gold-border py-3 gold-text disabled:opacity-50" onClick={() => gallery.current?.click()}>{decoding ? "Membaca QR…" : "Pilih dari Galeri"}</button>
     <p role="status" className="text-xs text-emerald-100/80">{message}</p>
     <label htmlFor="member-payload" className="text-sm gold-text">Input manual / paste QR</label>
     <textarea id="member-payload" value={raw} onChange={e => { setRaw(e.target.value); setResult(null); }} rows={3} className="w-full min-w-0 rounded-xl border border-[rgba(255,215,106,.3)] bg-[#050806] p-3 text-xs" placeholder="IDPI-MEMBER|v2.0.3|uid=…|user=…|org=PT_INDO_DIGITALPI"/>
     <button className="rounded-xl gold-border py-3 gold-text" onClick={() => validate(raw)}>Validasi QR</button>
-    {result && <div className="space-y-2"><MemberIdentityRow label="Username" value={`@${result.username.replace(/^@/, "")}`} copy/><MemberIdentityRow label="Pi UID" value={result.uid} mono copy/></div>}
+    {result && <div className="space-y-2"><MemberIdentityRow label="Username" value={`@${result.username.replace(/^@/, "")}`} copy/><MemberIdentityRow label="Pi UID" value={result.uid} mono copy/><MemberCopyButton value={raw} label="Salin Hasil Payload" showLabel/><button className="w-full rounded-xl gold-border py-3 gold-text" onClick={() => onOpenChange(false)}>Selesai</button></div>}
   </DialogContent></Dialog>;
 }
