@@ -116,7 +116,7 @@ function PremiumStore() {
               )}
 
               <p className="mt-3 text-center text-[10px] text-emerald-100/40">
-                Pi Network Testnet • Secure U2A Payment
+                Pi Network Mainnet • Secure U2A Payment
               </p>
             </div>
           </div>
