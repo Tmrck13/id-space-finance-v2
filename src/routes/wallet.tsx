@@ -19,7 +19,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPiTopup, isTopupBackendConfigured, readTopupWallet } from "@/lib/pi-topup-client";
 import type { TopupResult } from "@/lib/pi-topup";
 import { usePiAuth } from "@/lib/pi-auth";
-import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/wallet")({
   component: WalletPage,
@@ -38,6 +37,43 @@ export const Route = createFileRoute("/wallet")({
 const PI_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
 const normalizePiAddress = (v: string) => v.trim().toUpperCase();
 const isValidPiAddress = (v: string) => PI_ADDRESS_RE.test(normalizePiAddress(v));
+
+interface MinimalSupabaseClient {
+  auth: {
+    getUser: () => Promise<{ data: { user: { id: string } | null }; error: unknown }>;
+  };
+  from: (table: string) => {
+    select: (cols: string) => {
+      eq: (col: string, val: string) => {
+        maybeSingle: () => Promise<{ data: unknown; error: unknown }>;
+      };
+    };
+    update: (values: Record<string, unknown>) => {
+      eq: (col: string, val: string) => Promise<{ error: unknown }>;
+    };
+  };
+}
+
+async function resolveSupabaseClient(): Promise<MinimalSupabaseClient | null> {
+  const candidates = [
+    "@/lib/supabase",
+    "@/lib/supabase-client",
+    "@/integrations/supabase/client",
+  ];
+  for (const path of candidates) {
+    try {
+      const mod = (await import(/* @vite-ignore */ path)) as {
+        supabase?: MinimalSupabaseClient;
+        supabaseClient?: MinimalSupabaseClient;
+      };
+      const client = mod.supabase ?? mod.supabaseClient;
+      if (client?.auth && client?.from) return client;
+    } catch {
+      // Lanjut ke kandidat berikutnya
+    }
+  }
+  return null;
+}
 
 /* ---- Deposit amounts ---- */
 const DEPOSIT_OPTIONS = [
@@ -86,18 +122,35 @@ function WalletPage() {
   const [addressInput, setAddressInput] = useState("");
   const [savingAddress, setSavingAddress] = useState(false);
 
+  /* Deposit modal state */
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [depositStep, setDepositStep] = useState<DepositStep>("select");
+  const [selectedDeposit, setSelectedDeposit] = useState(DEPOSIT_OPTIONS[0]);
+  const [depositResult, setDepositResult] = useState<TopupResult | null>(null);
+  const paymentInFlight = useRef(false);
+
+  /* Withdraw modal state */
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>("form");
+  const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [withdrawAddress, setWithdrawAddress] = useState("");
+  const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
+        const client = await resolveSupabaseClient();
+        if (!client || !active) return;
+        const { data: { user } } = await client.auth.getUser();
         if (!user || !active) return;
-        const { data } = await supabase
+        const { data } = await client
           .from("profiles")
           .select("pi_wallet_address")
           .eq("id", user.id)
           .maybeSingle();
-        const addr = typeof data?.pi_wallet_address === "string" ? normalizePiAddress(data.pi_wallet_address) : "";
+        const row = data as { pi_wallet_address?: unknown } | null;
+        const addr = typeof row?.pi_wallet_address === "string" ? normalizePiAddress(row.pi_wallet_address) : "";
         if (active && addr) {
           setSavedAddress(addr);
           setAddressInput(addr);
@@ -115,12 +168,17 @@ function WalletPage() {
     }
     setSavingAddress(true);
     try {
-      const { data: { user }, error: authErr } = await supabase.auth.getUser();
+      const client = await resolveSupabaseClient();
+      if (!client) {
+        toast.error("Klien Supabase belum tersedia di aplikasi ini.");
+        return;
+      }
+      const { data: { user }, error: authErr } = await client.auth.getUser();
       if (authErr || !user) {
         toast.error("Silakan masuk akun terlebih dahulu untuk menyimpan alamat.");
         return;
       }
-      const { error } = await supabase
+      const { error } = await client
         .from("profiles")
         .update({ pi_wallet_address: normalized })
         .eq("id", user.id);
@@ -136,20 +194,6 @@ function WalletPage() {
       setSavingAddress(false);
     }
   };
-
-  /* Deposit modal state */
-  const [depositOpen, setDepositOpen] = useState(false);
-  const [depositStep, setDepositStep] = useState<DepositStep>("select");
-  const [selectedDeposit, setSelectedDeposit] = useState(DEPOSIT_OPTIONS[0]);
-  const [depositResult, setDepositResult] = useState<TopupResult | null>(null);
-  const paymentInFlight = useRef(false);
-
-  /* Withdraw modal state */
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [withdrawStep, setWithdrawStep] = useState<WithdrawStep>("form");
-  const [withdrawAmount, setWithdrawAmount] = useState("");
-  const [withdrawAddress, setWithdrawAddress] = useState("");
-  const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
 
   const openDeposit = () => {
     if (depositResult?.status !== "pending") {
@@ -184,7 +228,6 @@ function WalletPage() {
     if (!paymentInFlight.current) setDepositOpen(false);
   };
 
-  /* Withdraw */
   const openWithdraw = () => {
     setWithdrawStep("form");
     setWithdrawAmount("");
