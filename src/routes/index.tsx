@@ -768,36 +768,40 @@ function News() {
 
       {selected && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 sm:items-center"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3"
           onClick={() => setSelected(null)}
         >
           <div
             dir={isRtl ? "rtl" : "ltr"}
-            className="max-h-[82dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-amber-400/40 bg-[#0b1a12] p-5 text-white"
+            className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-amber-400/40 bg-[#0b1a12] text-white"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs text-amber-300">{(selected.locales[lang] ?? selected.locales.id).tag} · {selected.date}</div>
-                <h3 className="mt-1 text-base font-semibold leading-snug">{(selected.locales[lang] ?? selected.locales.id).title}</h3>
+            <div className="sticky top-0 z-10 flex shrink-0 items-start justify-between gap-3 border-b border-amber-400/20 bg-[#0b1a12] p-4">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs text-amber-300">
+                  {(selected.locales[lang] ?? selected.locales.id).tag} · {selected.date}
+                </div>
+                <h3 className="mt-1 break-words text-base font-semibold leading-snug">
+                  {(selected.locales[lang] ?? selected.locales.id).title}
+                </h3>
               </div>
               <button
                 type="button"
+                aria-label={labels.close}
                 onClick={() => setSelected(null)}
-                className="shrink-0 rounded-lg border border-white/20 px-2.5 py-1 text-xs text-white/80"
+                className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border border-amber-400/40 bg-[#13291d] px-3 py-1.5 text-xs font-medium text-amber-200 active:scale-95"
               >
-                {labels.close}
+                <span>{labels.close}</span>
               </button>
             </div>
-            <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-emerald-50/90">
-              {(selected.locales[lang] ?? selected.locales.id).body}
-            </p>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <p className="whitespace-pre-line break-words text-sm leading-relaxed text-emerald-50/90">
+                {(selected.locales[lang] ?? selected.locales.id).body}
+              </p>
+            </div>
           </div>
         </div>
       )}
-    </div>
-  );
-}
 
 /* ---------- Page ---------- */
 function Index() {
