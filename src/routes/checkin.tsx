@@ -54,6 +54,10 @@ function CheckinPage() {
   const cycleDays = status.cycleDays || 7;
   const cycleIndex = schedule.cycleIndex;
   const cycleStartDay = schedule.cycleStartDay;
+  const cycleEndDay = Math.min(30, cycleStartDay + cycleDays - 1);
+  const streakTotalCap = Math.max(30, cycleEndDay);
+  const streakInCycle = Math.max(0, Math.min(cycleDays, status.streak - (cycleStartDay - 1)));
+
   const rewards = schedule.rewards.length ? schedule.rewards : (status.rewards ?? [180, 360, 540, 900, 1350, 2070, 3600]);
   const cycleTotal = useMemo(() => {
     if (cycleStartDay <= 22 && cycleStartDay + 6 >= 28) return CYCLE_7_TOTAL;
@@ -62,8 +66,8 @@ function CheckinPage() {
 
   const subtitleText =
     cycleIndex <= 1
-      ? `Claim every day · Full 7-day cycle = ${CYCLE_7_TOTAL.toLocaleString()} IDPoints`
-      : `Cycle ${cycleIndex} (Day ${cycleStartDay}–${cycleStartDay + cycleDays - 1}) · ${cycleTotal.toLocaleString()} IDPoints · Day 30 streak = ${DAY_30_STREAK_BONUS.toLocaleString()}`;
+      ? `Claim every day · Full 7-day cycle = ${CYCLE_7_TOTAL.toLocaleString()} IDPoints · Day 30 = ${DAY_30_STREAK_BONUS.toLocaleString()}`
+      : `Cycle ${cycleIndex} (Day ${cycleStartDay}–${cycleEndDay}) · ${cycleTotal.toLocaleString()} IDPoints · Day 30 streak = ${DAY_30_STREAK_BONUS.toLocaleString()}`;
 
   const nextReward = Number(status.nextReward || 0);
   const msLeft = useMemo(
@@ -71,7 +75,7 @@ function CheckinPage() {
     [status.nextClaimAt, status.serverNow, tick],
   );
   const canClaim = signedIn && status.canClaim;
-  const progressPct = Math.min(100, (status.streak / cycleDays) * 100);
+  const progressPct = Math.min(100, (status.streak / streakTotalCap) * 100);
 
   const handleClaim = useCallback(async () => {
     if (!canClaim || claiming || claimInFlight.current) return;
@@ -129,13 +133,13 @@ function CheckinPage() {
             title="STREAK"
             right={
               <span className="text-[11px] gold-text">
-                {status.streak}/{cycleDays} days · {status.cyclesCompleted} cycle{status.cyclesCompleted !== 1 ? "s" : ""} completed
+                Cycle {cycleIndex} (Day {cycleStartDay}–{cycleEndDay}) · {status.streak}/{streakTotalCap} days · {status.cyclesCompleted} cycle{status.cyclesCompleted !== 1 ? "s" : ""} completed
               </span>
             }
           />
           <div className="grid grid-cols-3 gap-3">
             <StatBox label="IDPoints" value={loading ? "…" : Number(status.idpointsBalance).toLocaleString()} color="#56FF76"/>
-            <StatBox label="Current Streak" value={`${status.streak}/${cycleDays}`} color="#FFD76A"/>
+            <StatBox label="Current Streak" value={`${status.streak}/${streakTotalCap}`} color="#FFD76A"/>
             <StatBox label="Next Reward" value={`+${nextReward.toLocaleString()}`} color="#7CC3FF"/>
           </div>
 
@@ -151,8 +155,9 @@ function CheckinPage() {
                    boxShadow: "0 0 14px rgba(86,255,118,.4)",
                  }}/>
           </div>
-          <div className="mt-1 text-right text-[10px] text-emerald-100/50">
-            {progressPct.toFixed(0)}% of current cycle
+          <div className="mt-1 flex items-center justify-between text-[10px] text-emerald-100/50">
+            <span>Cycle block: {streakInCycle}/{cycleDays}</span>
+            <span>{progressPct.toFixed(0)}% of 30-day journey</span>
           </div>
         </div>
 
@@ -160,7 +165,7 @@ function CheckinPage() {
         <div className="glass-card p-4 lg:p-5 mb-4">
           <SectionTitle
             icon={<Gift className="h-4 w-4"/>}
-            title="7-DAY REWARDS"
+            title={`CYCLE ${cycleIndex} REWARDS (DAY ${cycleStartDay}–${cycleEndDay})`}
             right={loading ? <Loader2 className="h-3.5 w-3.5 animate-spin gold-text"/> : null}
           />
           {status.nextDay >= 29 && status.nextDay <= 30 && signedIn && (
