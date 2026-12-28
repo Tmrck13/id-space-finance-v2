@@ -42,7 +42,7 @@ type PiAuthCtx = {
 const STORAGE_KEY = "idspace.pi.session";
 const SDK_URL = "https://sdk.minepi.com/pi-sdk.js";
 const BRIDGE_URL =
-  "https://qpkxhwijzevijjcbukfj.supabase.co/functions/v1/pi-auth-bridge";
+  "https://qpkxhwijzevijjcbukfj.supabase.co/functions/v1/clever-handler";
 
 type PiConfig = { sandbox: boolean; version: string };
 let cachedConfig: PiConfig | null = null;
