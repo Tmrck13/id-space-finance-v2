@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCheck, Check, Flame, Gift, Loader2, Sparkles, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle } from "@/components/idspace/shell";
-import { msUntil, useServerCheckin } from "@/lib/checkin-store";
+import { CYCLE_7_TOTAL, DAY_30_STREAK_BONUS, msUntil, useServerCheckin } from "@/lib/checkin-store";
 import { isPiBrowserContext, triggerPiAd } from "@/lib/piAds";
 
 export const Route = createFileRoute("/checkin")({
@@ -11,9 +11,9 @@ export const Route = createFileRoute("/checkin")({
   head: () => ({
     meta: [
       { title: "Daily Check-In — IDPI" },
-      { name: "description", content: "Claim your daily IDPoints reward. 7-day streak up to 9,000 IDPoints." },
+      { name: "description", content: "Claim your daily IDPoints reward. 7-day cycles up to 9,000 IDPoints and Day 30 streak bonus." },
       { property: "og:title", content: "Daily Check-In — IDPI" },
-      { property: "og:description", content: "Claim your daily IDPoints reward. 7-day streak up to 9,000 IDPoints." },
+      { property: "og:description", content: "Claim your daily IDPoints reward. 7-day cycles up to 9,000 IDPoints and Day 30 streak bonus." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -38,7 +38,7 @@ function stripCycleRpText(text: string): string {
 }
 
 function CheckinPage() {
-  const { signedIn, loading, error, status, claiming, claim } = useServerCheckin();
+  const { signedIn, loading, error, status, schedule, claiming, claim } = useServerCheckin();
   const [confetti, setConfetti] = useState(false);
   const [tick, setTick] = useState(0);
   const [waitingForAd, setWaitingForAd] = useState(false);
@@ -51,10 +51,20 @@ function CheckinPage() {
     return () => clearInterval(t);
   }, []);
 
-  const rewards = status.rewards?.length ? status.rewards : [180, 360, 540, 900, 1350, 2070, 3600];
   const cycleDays = status.cycleDays || 7;
-  const total = useMemo(() => rewards.reduce((a, b) => a + b, 0), [rewards]);
-  const subtitleText = `Claim every day · Full 7-day cycle = ${total.toLocaleString()} IDPoints`;
+  const cycleIndex = schedule.cycleIndex;
+  const cycleStartDay = schedule.cycleStartDay;
+  const rewards = schedule.rewards.length ? schedule.rewards : (status.rewards ?? [180, 360, 540, 900, 1350, 2070, 3600]);
+  const cycleTotal = useMemo(() => {
+    if (cycleStartDay <= 22 && cycleStartDay + 6 >= 28) return CYCLE_7_TOTAL;
+    return rewards.reduce((a, b) => a + b, 0);
+  }, [cycleStartDay, rewards]);
+
+  const subtitleText =
+    cycleIndex <= 1
+      ? `Claim every day · Full 7-day cycle = ${CYCLE_7_TOTAL.toLocaleString()} IDPoints`
+      : `Cycle ${cycleIndex} (Day ${cycleStartDay}–${cycleStartDay + cycleDays - 1}) · ${cycleTotal.toLocaleString()} IDPoints · Day 30 streak = ${DAY_30_STREAK_BONUS.toLocaleString()}`;
+
   const nextReward = Number(status.nextReward || 0);
   const msLeft = useMemo(
     () => msUntil(status.nextClaimAt, status.serverNow),
@@ -153,12 +163,19 @@ function CheckinPage() {
             title="7-DAY REWARDS"
             right={loading ? <Loader2 className="h-3.5 w-3.5 animate-spin gold-text"/> : null}
           />
+          {status.nextDay >= 29 && status.nextDay <= 30 && signedIn && (
+            <div className="mb-3 rounded-xl border border-amber-400/50 bg-amber-400/10 p-3 text-center text-xs text-amber-200">
+              Uninterrupted 30-day streak special: <strong>+{DAY_30_STREAK_BONUS.toLocaleString()} IDPoints</strong> on Day 30.
+            </div>
+          )}
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
             {rewards.map((amt, i) => {
-              const day = i + 1;
+              const day = cycleStartDay + i;
+              const isDay30Special = day === 30;
+              const displayAmt = isDay30Special && status.streak >= 29 ? DAY_30_STREAK_BONUS : amt;
               const claimed = day <= status.streak;
               const isToday = day === status.nextDay && canClaim;
-              const isCycleFinale = day === cycleDays;
+              const isCycleFinale = i === rewards.length - 1 || isDay30Special;
               return (
                 <div key={day}
                      className="relative flex flex-col items-center justify-center rounded-xl p-2 text-center transition"
@@ -184,7 +201,7 @@ function CheckinPage() {
                     )}
                   </div>
                   <div className="text-[11px] font-bold" style={{ color: claimed ? "#56FF76" : "#FFD76A" }}>
-                    +{amt.toLocaleString()}
+                    +{displayAmt.toLocaleString()}
                   </div>
                   {isToday && (
                     <span className="absolute -top-2 rounded-full px-2 py-0.5 text-[9px] font-bold text-black gold-shimmer"
