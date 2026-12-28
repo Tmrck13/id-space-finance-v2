@@ -5,8 +5,8 @@ import { toast } from "sonner";
 import { AppShell, NeonCard, SectionTitle, GoldRing } from "@/components/idspace/shell";
 
 const PI_DRAMA_URL = "https://shortdrama.tiktok.com/t/ZStYd366U/";
-const MELOLO_URL = "https://www.melolo.org/x/ZaLxCm12G/";
-const MELOLO_REFERRAL_CODE = "BA5503449";
+const MELOLO_URL = "https://www.melolo.org/x/ZaLxXLYW3/";
+const MELOLO_REFERRAL_CODE = "BA975428108";
 
 export const Route = createFileRoute("/entertainment")({
   head: () => ({
@@ -134,7 +134,7 @@ function EntertainmentPage() {
         <SectionTitle icon={<PlayCircle className="h-4 w-4" />} title="ENTERTAINMENT" />
         <p className="text-sm text-emerald-100/70 max-w-2xl">
           Short-drama links curated for the Pi Network community. External rewards and episode access
-          follow each third-party platform&apos;s own terms.
+          follow each third-party platform's own terms.
         </p>
       </div>
 
@@ -188,7 +188,7 @@ function EntertainmentPage() {
                 <div className="text-[11px] tracking-[.4em] gold-text uppercase">Partner Invite · 02</div>
                 <h3 className="mt-1 font-display text-2xl gold-shimmer leading-tight">Melolo</h3>
                 <p className="mt-1 text-xs text-emerald-100/60">
-                  Join Melolo and earn up to IDR 30,000 (subject to Melolo terms, region &amp; eligibility).
+                  Join Melolo and earn up to IDR 30,000 (subject to Melolo terms, region & eligibility).
                 </p>
               </div>
             </div>
