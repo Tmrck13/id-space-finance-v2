@@ -13,7 +13,7 @@ import { AppShell, GoldRing, HexIcon, SectionTitle } from "@/components/idspace/
 import { PiConverter } from "@/components/idspace/pi-converter";
 import { AnnouncementRail } from "@/components/idspace/announcements";
 import { toast } from "sonner";
-import { useSettings, useTap } from "@/lib/app-settings";
+import { useSettings, useTap, type Lang } from "@/lib/app-settings";
 import { useMarket } from "@/lib/market-store";
 import { useIdpointsBalance } from "@/lib/idpoints-store";
 import { msUntil, useServerCheckin } from "@/lib/checkin-store";
@@ -376,88 +376,393 @@ function GlobalCommunity() {
   );
 }
 
-interface NewsArticle {
-  id: string;
+interface NewsLocale {
   title: string;
-  date: string;
   tag: string;
   summary: string;
   body: string;
 }
 
+interface NewsArticle {
+  id: string;
+  date: string;
+  locales: Record<Lang, NewsLocale>;
+}
+
+const NEWS_UI: Record<Lang, { readMore: string; close: string; viewAll: string; showLess: string }> = {
+  id:   { readMore: "Baca selengkapnya", close: "Tutup",     viewAll: "View All News",          showLess: "Tampilkan Lebih Sedikit" },
+  en:   { readMore: "Read more",         close: "Close",     viewAll: "View All News",          showLess: "Show Less" },
+  ar:   { readMore: "اقرأ المزيد",        close: "إغلاق",     viewAll: "عرض كل الأخبار",         showLess: "عرض أقل" },
+  ja:   { readMore: "続きを読む",        close: "閉じる",     viewAll: "すべてのニュースを見る", showLess: "表示を減らす" },
+  ko:   { readMore: "자세히 보기",       close: "닫기",      viewAll: "전체 뉴스 보기",         showLess: "간략히 보기" },
+  zh:   { readMore: "阅读全文",        close: "关闭",      viewAll: "查看全部新闻",           showLess: "收起" },
+  zhtw: { readMore: "閱讀全文",        close: "關閉",      viewAll: "查看全部新聞",           showLess: "收合" },
+  fr:   { readMore: "Lire la suite",     close: "Fermer",    viewAll: "Voir toutes les actus",  showLess: "Réduire" },
+  de:   { readMore: "Mehr lesen",        close: "Schließen", viewAll: "Alle News anzeigen",     showLess: "Weniger anzeigen" },
+  es:   { readMore: "Leer más",          close: "Cerrar",    viewAll: "Ver todas las noticias", showLess: "Mostrar menos" },
+  ru:   { readMore: "Читать далее",    close: "Закрыть",   viewAll: "Все новости",            showLess: "Свернуть" },
+  pt:   { readMore: "Ler mais",          close: "Fechar",    viewAll: "Ver todas as notícias",  showLess: "Mostrar menos" },
+};
+
 const NEWS_ARTICLES: NewsArticle[] = [
   {
     id: "v203-mainnet-sync",
-    title: "ID•SPACE Finance v2.0.3: Sinkronisasi Mainnet & Isolasi Notifikasi",
     date: "Dec 28, 2026",
-    tag: "v2.0.3",
-    summary: "Konfigurasi pi_network ke mainnet, pemisahan notifikasi, dan penyempurnaan modul.",
-    body: `[Ilustrasi Komunitas] Pembaruan arsitektur ID•SPACE Finance v2.0.3 menyelaraskan settings.pi_network ke mainnet serta mengisolasi notifikasi pribadi melalui public.user_notifications (RLS + trigger ledger_create_user_notification). IDPoints tetap sebagai poin loyalitas internal (bukan kripto, sekuritas, investasi, atau legal tender), dan Top-Up Pi Mainnet live ditahan menunggu server-side Pi-to-Auth bridge.`,
+    locales: {
+      id: {
+        title: "ID•SPACE Finance v2.0.3: Sinkronisasi Mainnet & Isolasi Notifikasi",
+        tag: "v2.0.3",
+        summary: "Konfigurasi pi_network ke mainnet, pemisahan notifikasi, dan penyempurnaan modul.",
+        body: "[Ilustrasi Komunitas] Pembaruan arsitektur ID•SPACE Finance v2.0.3 menyelaraskan settings.pi_network ke mainnet serta mengisolasi notifikasi pribadi melalui public.user_notifications (RLS + trigger ledger_create_user_notification). IDPoints tetap sebagai poin loyalitas internal (bukan kripto, sekuritas, investasi, atau legal tender), dan Top-Up Pi Mainnet live ditahan menunggu server-side Pi-to-Auth bridge.",
+      },
+      en: {
+        title: "ID•SPACE Finance v2.0.3: Mainnet Sync & Notification Isolation",
+        tag: "v2.0.3",
+        summary: "pi_network set to mainnet, notification isolation, and module refinements.",
+        body: "[Community Illustration] ID•SPACE Finance v2.0.3 aligns settings.pi_network to mainnet and isolates personal notifications via public.user_notifications. IDPoints remain internal loyalty points, and live Pi Mainnet Top-Up remains paused pending the server-side Pi-to-Auth bridge.",
+      },
+      ar: {
+        title: "ID•SPACE Finance v2.0.3: مزامنة الشبكة الرئيسية وعزل الإشعارات",
+        tag: "v2.0.3",
+        summary: "ضبط pi_network على mainnet وعزل الإشعارات الشخصية.",
+        body: "[توضيح مجتمعي] يحدّث إصدار v2.0.3 إعدادات pi_network إلى mainnet ويعزل الإشعارات عبر public.user_notifications. تظل IDPoints نقاط ولاء داخلية والشحن المباشر متوقف مؤقتاً.",
+      },
+      ja: {
+        title: "ID•SPACE Finance v2.0.3：メインネット同期と通知分離",
+        tag: "v2.0.3",
+        summary: "pi_networkをmainnetに設定し、個人通知を分離。",
+        body: "[コミュニティ例] v2.0.3ではsettings.pi_networkをmainnetに合わせ、public.user_notificationsで通知を分離します。IDPointsは内部ロイヤリティポイントです。",
+      },
+      ko: {
+        title: "ID•SPACE Finance v2.0.3: 메인넷 동기화 및 알림 분리",
+        tag: "v2.0.3",
+        summary: "pi_network 메인넷 설정 및 개인 알림 분리.",
+        body: "[커뮤니티 예시] v2.0.3은 settings.pi_network를 mainnet으로 맞추고 public.user_notifications로 알림을 분리합니다. IDPoints는 내부 로열티 포인트입니다.",
+      },
+      zh: {
+        title: "ID•SPACE Finance v2.0.3：主网同步与通知隔离",
+        tag: "v2.0.3",
+        summary: "配置 pi_network 为 mainnet 并隔离个人通知。",
+        body: "[社区示例] v2.0.3 将 settings.pi_network 设为 mainnet，并通过 public.user_notifications 隔离通知。IDPoints 为内部忠诚度积分。",
+      },
+      zhtw: {
+        title: "ID•SPACE Finance v2.0.3：主網同步與通知隔離",
+        tag: "v2.0.3",
+        summary: "設定 pi_network 為 mainnet 並隔離個人通知。",
+        body: "[社群範例] v2.0.3 將 settings.pi_network 設為 mainnet，並透過 public.user_notifications 隔離通知。IDPoints 為內部忠誠度積分。",
+      },
+      fr: {
+        title: "ID•SPACE Finance v2.0.3 : Synchro Mainnet & Notifications",
+        tag: "v2.0.3",
+        summary: "pi_network sur mainnet et isolation des notifications.",
+        body: "[Illustration communautaire] La v2.0.3 aligne settings.pi_network sur mainnet et isole les notifications via public.user_notifications. Les IDPoints restent des points de fidélité internes.",
+      },
+      de: {
+        title: "ID•SPACE Finance v2.0.3: Mainnet-Sync & Benachrichtigungen",
+        tag: "v2.0.3",
+        summary: "pi_network auf mainnet und Trennung der Benachrichtigungen.",
+        body: "[Community-Illustration] v2.0.3 setzt settings.pi_network auf mainnet und trennt Benachrichtigungen über public.user_notifications. IDPoints bleiben interne Treuepunkte.",
+      },
+      es: {
+        title: "ID•SPACE Finance v2.0.3: Sincronización Mainnet y Avisos",
+        tag: "v2.0.3",
+        summary: "pi_network en mainnet y aislamiento de notificaciones.",
+        body: "[Ilustración comunitaria] v2.0.3 alinea settings.pi_network con mainnet y aísla las notificaciones en public.user_notifications. IDPoints son puntos internos de fidelidad.",
+      },
+      ru: {
+        title: "ID•SPACE Finance v2.0.3: Синхронизация Mainnet и уведомления",
+        tag: "v2.0.3",
+        summary: "pi_network в mainnet и изоляция уведомлений.",
+        body: "[Иллюстрация сообщества] v2.0.3 переводит settings.pi_network в mainnet и изолирует уведомления через public.user_notifications. IDPoints — внутренние баллы лояльности.",
+      },
+      pt: {
+        title: "ID•SPACE Finance v2.0.3: Sincronia Mainnet e Notificações",
+        tag: "v2.0.3",
+        summary: "pi_network em mainnet e isolamento de notificações.",
+        body: "[Ilustração da comunidade] v2.0.3 alinha settings.pi_network à mainnet e isola notificações via public.user_notifications. IDPoints são pontos internos de fidelidade.",
+      },
+    },
   },
   {
     id: "idpi-2024-2025-barter-edukasi",
-    title: "Jejak Ekosistem IDPI (Akhir 2024–Des 2025): Bazar Pi Kota hingga Pelosok",
     date: "Dec 20, 2025",
-    tag: "Ekosistem",
-    summary: "Edukasi rutin (hingga 3x/pekan lalu bulanan) & bazar barter dengan catatan on-chain.",
-    body: `[Ilustrasi Komunitas] Sejak pertengahan 2024 hingga Desember 2025, edukasi komunitas IDPI berjalan bertahap—pada fase tertentu digelar hingga 3 kali sepekan untuk literasi dompet dan etika barter, lalu beralih ke forum bulanan. Gelombang bazar Pi (barter) meluas dari kota besar hingga sentra pelosok dengan pencatatan transaksi real koin Pi di blockchain, mendorong pertumbuhan fitur ID•SPACE Finance hingga v2.0.3.`,
+    locales: {
+      id: {
+        title: "Jejak Ekosistem IDPI (Akhir 2024–Des 2025): Bazar Pi Kota hingga Pelosok",
+        tag: "Ekosistem",
+        summary: "Edukasi rutin (hingga 3x/pekan lalu bulanan) & bazar barter dengan catatan on-chain.",
+        body: "[Ilustrasi Komunitas] Sejak pertengahan 2024 hingga Desember 2025, edukasi komunitas IDPI berjalan bertahap—pada fase tertentu digelar hingga 3 kali sepekan untuk literasi dompet dan etika barter, lalu beralih ke forum bulanan. Gelombang bazar Pi (barter) meluas dari kota besar hingga sentra pelosok dengan pencatatan transaksi real koin Pi di blockchain, mendorong pertumbuhan fitur ID•SPACE Finance hingga v2.0.3.",
+      },
+      en: {
+        title: "IDPI Ecosystem Trail (Late 2024–Dec 2025): City-to-Rural Pi Bazaars",
+        tag: "Ecosystem",
+        summary: "Routine education (up to 3x/week then monthly) & on-chain barter.",
+        body: "[Community Illustration] From mid-2024 through December 2025, IDPI education (up to 3x/week then monthly) supported Pi barter bazaars from major cities to rural areas with on-chain records.",
+      },
+      ar: {
+        title: "مسار منظومة IDPI (أواخر 2024–ديسمبر 2025): بازارات باي للمقايضة",
+        tag: "المنظومة",
+        summary: "توعية دورية وبازارات مقايضة مسجلة على السلسلة.",
+        body: "[توضيح مجتمعي] رافقت جلسات التوعية الدورية بازارات المقايضة بعملة باي من المدن الكبرى إلى المناطق النائية مع توثيق المعاملات.",
+      },
+      ja: {
+        title: "IDPIエコシステムの歩み（2024年末〜2025年12月）：各地のPiバザー",
+        tag: "エコシステム",
+        summary: "定期教育とオンチェーン記録を伴う物々交換バザー。",
+        body: "[コミュニティ例] 2024年中盤から2025年12月まで、定期勉強会とともに都市部から地方までPiバザーが拡大しました。",
+      },
+      ko: {
+        title: "IDPI 생태계 기록 (2024년 말~2025년 12월): 도시·지방 Pi 바자르",
+        tag: "생태계",
+        summary: "정기 교육 및 온체인 기록 기반 물물교환 바자르.",
+        body: "[커뮤니티 예시] 2024년 중반부터 2025년 12월까지 정기 교육과 함께 대도시부터 외곽 지역까지 Pi 바자르가 이어졌습니다.",
+      },
+      zh: {
+        title: "IDPI 生态轨迹（2024年末–2025年12月）：城乡 Pi 易货集市",
+        tag: "生态",
+        summary: "常规科普与链上记录的易货集市。",
+        body: "[社区示例] 2024年中至2025年12月，常规培训配合 Pi 易货集市从大城市延伸至偏远地区。",
+      },
+      zhtw: {
+        title: "IDPI 生態軌跡（2024年末–2025年12月）：城鄉 Pi 易貨市集",
+        tag: "生態",
+        summary: "常規科普與鏈上紀錄的易貨市集。",
+        body: "[社群範例] 2024年中至2025年12月，常規培訓配合 Pi 易貨市集從大城市延伸至偏遠地區。",
+      },
+      fr: {
+        title: "Parcours IDPI (Fin 2024–Déc 2025) : Bazars Pi des villes aux zones rurales",
+        tag: "Écosystème",
+        summary: "Éducation régulière et bazars de troc enregistrés on-chain.",
+        body: "[Illustration communautaire] De mi-2024 à décembre 2025, la formation régulière a accompagné les bazars Pi jusque dans les zones reculées.",
+      },
+      de: {
+        title: "IDPI-Ökosystem (Ende 2024–Dez 2025): Pi-Basare von Stadt bis Land",
+        tag: "Ökosystem",
+        summary: "Regelmäßige Schulungen und On-Chain-Tauschbasare.",
+        body: "[Community-Illustration] Von Mitte 2024 bis Dezember 2025 begleiteten Schulungen die Pi-Basare bis in ländliche Regionen.",
+      },
+      es: {
+        title: "Trayectoria IDPI (Finales 2024–Dic 2025): Bazares Pi en ciudad y zonas rurales",
+        tag: "Ecosistema",
+        summary: "Educación periódica y trueque con registro en cadena.",
+        body: "[Ilustración comunitaria] De mediados de 2024 a diciembre de 2025, la educación periódica impulsó bazares Pi hasta zonas rurales.",
+      },
+      ru: {
+        title: "Путь экосистемы IDPI (конец 2024–дек 2025): базары Pi",
+        tag: "Экосистема",
+        summary: "Регулярное обучение и обменные базары с записью в блокчейне.",
+        body: "[Иллюстрация сообщества] С середины 2024 по декабрь 2025 обучение сопровождало базары Pi от городов до отдалённых районов.",
+      },
+      pt: {
+        title: "Trajetória IDPI (Fim 2024–Dez 2025): Bazares Pi da cidade ao interior",
+        tag: "Ecossistema",
+        summary: "Educação periódica e bazares de troca registrados on-chain.",
+        body: "[Ilustração da comunidade] De meados de 2024 a dezembro de 2025, a educação contínua apoiou bazares Pi até regiões remotas.",
+      },
+    },
   },
   {
     id: "v202-feature-expansion",
-    title: "Evolusi Fitur v2.0.1–v2.0.2: Super-App Komunitas & Identitas",
     date: "Sep 15, 2026",
-    tag: "v2.0.2",
-    summary: "Perapian navigasi, alur kartu anggota, dan kesiapan integrasi Mainnet.",
-    body: `[Ilustrasi Komunitas] Melanjutkan fondasi awal 2025, ID•SPACE Finance memperluas antarmuka menjadi hub ekosistem dengan penguatan navigasi, alur ID Card, serta persiapan struktur akun sebelum rilis v2.0.3.`,
+    locales: {
+      id: {
+        title: "Evolusi Fitur v2.0.1–v2.0.2: Super-App Komunitas & Identitas",
+        tag: "v2.0.2",
+        summary: "Perapian navigasi, alur kartu anggota, dan kesiapan integrasi Mainnet.",
+        body: "[Ilustrasi Komunitas] Melanjutkan fondasi awal 2025, ID•SPACE Finance memperluas antarmuka menjadi hub ekosistem dengan penguatan navigasi, alur ID Card, serta persiapan struktur akun sebelum rilis v2.0.3.",
+      },
+      en: {
+        title: "Feature Evolution v2.0.1–v2.0.2: Community Super-App & Identity",
+        tag: "v2.0.2",
+        summary: "Navigation cleanup, member card flow, and Mainnet readiness.",
+        body: "[Community Illustration] Building on early 2025 foundations, ID•SPACE Finance expanded navigation, ID Card flows, and account readiness ahead of v2.0.3.",
+      },
+      ar: {
+        title: "تطور الميزات v2.0.1–v2.0.2: الهوية والتطبيق الشامل",
+        tag: "v2.0.2",
+        summary: "تحسين التنقل وبطاقة العضو والجاهزية للشبكة الرئيسية.",
+        body: "[توضيح مجتمعي] وسّع الإصداران السابقان التنقل وتدفق بطاقة العضوية قبل إطلاق v2.0.3.",
+      },
+      ja: {
+        title: "機能進化 v2.0.1–v2.0.2：コミュニティ・スーパーアプリ",
+        tag: "v2.0.2",
+        summary: "ナビゲーション整理、会員カード導線、メインネット準備。",
+        body: "[コミュニティ例] 2025年初頭の基盤から、IDカード導線とアカウント準備を強化しました。",
+      },
+      ko: {
+        title: "기능 진화 v2.0.1–v2.0.2: 커뮤니티 슈퍼앱 및 신원",
+        tag: "v2.0.2",
+        summary: "내비게이션 정리, 멤버십 카드 흐름, 메인넷 준비.",
+        body: "[커뮤니티 예시] v2.0.3 이전 단계에서 내비게이션과 ID 카드 흐름을 확장했습니다.",
+      },
+      zh: {
+        title: "功能演进 v2.0.1–v2.0.2：社区超级应用与身份",
+        tag: "v2.0.2",
+        summary: "优化导航、会员卡流程与主网准备。",
+        body: "[社区示例] 在早期基础上扩展了导航、ID 卡流程与账户准备。",
+      },
+      zhtw: {
+        title: "功能演進 v2.0.1–v2.0.2：社群超級應用與身分",
+        tag: "v2.0.2",
+        summary: "優化導覽、會員卡流程與主網準備。",
+        body: "[社群範例] 在早期基礎上擴展了導覽、ID 卡流程與帳戶準備。",
+      },
+      fr: {
+        title: "Évolution v2.0.1–v2.0.2 : Super-App & Identité",
+        tag: "v2.0.2",
+        summary: "Navigation affinée, carte membre et préparation Mainnet.",
+        body: "[Illustration communautaire] Extension de la navigation et du flux ID Card avant la v2.0.3.",
+      },
+      de: {
+        title: "Funktionsentwicklung v2.0.1–v2.0.2: Super-App & Identität",
+        tag: "v2.0.2",
+        summary: "Navigation, Mitgliedskarte und Mainnet-Vorbereitung.",
+        body: "[Community-Illustration] Ausbau von Navigation und ID-Card-Ablauf vor v2.0.3.",
+      },
+      es: {
+        title: "Evolución v2.0.1–v2.0.2: Super-App e Identidad",
+        tag: "v2.0.2",
+        summary: "Navegación, tarjeta de miembro y preparación Mainnet.",
+        body: "[Ilustración comunitaria] Mejora de navegación y flujo ID Card antes de v2.0.3.",
+      },
+      ru: {
+        title: "Развитие v2.0.1–v2.0.2: Суперапп и профиль",
+        tag: "v2.0.2",
+        summary: "Навигация, ID-карта и готовность к Mainnet.",
+        body: "[Иллюстрация сообщества] Расширение навигации и сценария ID-карты до релиза v2.0.3.",
+      },
+      pt: {
+        title: "Evolução v2.0.1–v2.0.2: Super-App e Identidade",
+        tag: "v2.0.2",
+        summary: "Navegação, cartão de membro e prontidão Mainnet.",
+        body: "[Ilustração da comunidade] Expansão da navegação e do fluxo do ID Card antes da v2.0.3.",
+      },
+    },
   },
   {
     id: "idpi-late-2024-kickoff",
-    title: "Akhir 2024: Revisi Arsip 28 Mei 2025 & Standar Pencatatan Barter",
     date: "Nov 30, 2024",
-    tag: "Arsip",
-    summary: "Catatan revisi yang menggantikan entri lama 28 Mei 2025 di beranda.",
-    body: `[Ilustrasi Komunitas] Entri ini merevisi arsip lama 28 Mei 2025. Sejak akhir 2024, dokumentasi bazar barter lokal dan kurikulum pionir disatukan agar transaksi komunitas tercatat rapi sebelum masuk ke iterasi v2.0.x.`,
+    locales: {
+      id: {
+        title: "Akhir 2024: Revisi Arsip 28 Mei 2025 & Standar Pencatatan Barter",
+        tag: "Arsip",
+        summary: "Catatan revisi yang menggantikan entri lama 28 Mei 2025 di beranda.",
+        body: "[Ilustrasi Komunitas] Entri ini merevisi arsip lama 28 Mei 2025. Sejak akhir 2024, dokumentasi bazar barter lokal dan kurikulum pionir disatukan agar transaksi komunitas tercatat rapi sebelum masuk ke iterasi v2.0.x.",
+      },
+      en: {
+        title: "Late 2024: Revision of May 28, 2025 Archive",
+        tag: "Archive",
+        summary: "Revises the old May 28, 2025 home entry.",
+        body: "[Community Illustration] Revises the previous May 28, 2025 archive with late-2024 barter records and pioneer education notes.",
+      },
+      ar: {
+        title: "أواخر 2024: مراجعة أرشيف 28 مايو 2025",
+        tag: "أرشيف",
+        summary: "يحدّث إدخال الصفحة الرئيسية السابق.",
+        body: "[توضيح مجتمعي] يراجع أرشيف مايو 2025 ويضم توثيق المقايضة المبكر.",
+      },
+      ja: {
+        title: "2024年末：2025年5月28日アーカイブの改訂",
+        tag: "アーカイブ",
+        summary: "旧ホーム表示を改訂。",
+        body: "[コミュニティ例] 2025年5月28日の記録を改訂し、初期の物々交換メモを反映しました。",
+      },
+      ko: {
+        title: "2024년 말: 2025년 5월 28일 아카이브 개정",
+        tag: "아카이브",
+        summary: "기존 홈 항목을 개정했습니다.",
+        body: "[커뮤니티 예시] 2025년 5월 28일 기록을 개정해 초기 바자르 문서를 반영했습니다.",
+      },
+      zh: {
+        title: "2024年末：修订 2025年5月28日 存档",
+        tag: "存档",
+        summary: "修订旧首页条目。",
+        body: "[社区示例] 修订 2025年5月28日 存档并整合早期易货记录。",
+      },
+      zhtw: {
+        title: "2024年末：修訂 2025年5月28日 存檔",
+        tag: "存檔",
+        summary: "修訂舊首頁條目。",
+        body: "[社群範例] 修訂 2025年5月28日 存檔並整合早期易貨紀錄。",
+      },
+      fr: {
+        title: "Fin 2024 : Révision de l'archive du 28 mai 2025",
+        tag: "Archive",
+        summary: "Révises l'ancienne entrée d'accueil.",
+        body: "[Illustration communautaire] Révision de l'archive de mai 2025 avec les notes initiales de troc.",
+      },
+      de: {
+        title: "Ende 2024: Revision des Archivs vom 28. Mai 2025",
+        tag: "Archiv",
+        summary: "Überarbeitet den alten Startseiteneintrag.",
+        body: "[Community-Illustration] Revision des Archivs vom Mai 2025 mit frühen Tauschbelegen.",
+      },
+      es: {
+        title: "Finales 2024: Revisión del archivo del 28 de mayo de 2025",
+        tag: "Archivo",
+        summary: "Revisa la entrada anterior de inicio.",
+        body: "[Ilustración comunitaria] Revisa el archivo de mayo de 2025 con notas iniciales de trueque.",
+      },
+      ru: {
+        title: "Конец 2024: Ревизия архива от 28 мая 2025",
+        tag: "Архив",
+        summary: "Обновляет прежнюю запись на главной.",
+        body: "[Иллюстрация сообщества] Ревизия архива мая 2025 года с ранними записями обмена.",
+      },
+      pt: {
+        title: "Fim 2024: Revisão do arquivo de 28 de maio de 2025",
+        tag: "Arquivo",
+        summary: "Revisa o registro anterior da página inicial.",
+        body: "[Ilustração da comunidade] Revisão do arquivo de maio de 2025 com registros iniciais de troca.",
+      },
+    },
   },
 ];
 
 function News() {
+  const { lang } = useSettings();
   const tap = useTap();
   const [selected, setSelected] = useState<NewsArticle | null>(null);
   const [showAll, setShowAll] = useState(false);
 
+  const labels = NEWS_UI[lang] ?? NEWS_UI.id;
   const visibleItems = showAll ? NEWS_ARTICLES : NEWS_ARTICLES.slice(0, 3);
+  const isRtl = lang === "ar";
 
   return (
-    <div className="glass-card p-4">
+    <div className="glass-card p-4" dir={isRtl ? "rtl" : "ltr"}>
       <SectionTitle icon={<Newspaper className="h-4 w-4"/>} title="NEWS & ANNOUNCEMENTS"/>
       <div className="flex flex-col gap-2">
-        {visibleItems.map((n) => (
-          <button
-            key={n.id}
-            type="button"
-            onClick={() => { tap(); setSelected(n); }}
-            className="flex items-center gap-3 rounded-lg p-2.5 text-left transition active:scale-[.98]"
-            style={{ border:"1px solid rgba(255,215,106,.12)"}}
-          >
-            <GoldRing size={34}><Newspaper className="h-3.5 w-3.5" style={{color:"#FFD76A"}}/></GoldRing>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm text-white">{n.title}</span>
-                <span className="shrink-0 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">{n.tag}</span>
+        {visibleItems.map((n) => {
+          const content = n.locales[lang] ?? n.locales.id;
+          return (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => { tap(); setSelected(n); }}
+              className="flex items-center gap-3 rounded-lg p-2.5 text-start transition active:scale-[.98]"
+              style={{ border:"1px solid rgba(255,215,106,.12)"}}
+            >
+              <GoldRing size={34}><Newspaper className="h-3.5 w-3.5" style={{color:"#FFD76A"}}/></GoldRing>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm text-white">{content.title}</span>
+                  <span className="shrink-0 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] text-amber-300">{content.tag}</span>
+                </div>
+                <div className="text-[11px] text-emerald-100/50">{n.date}</div>
+                <div className="mt-0.5 line-clamp-1 text-[11px] text-emerald-100/70">{content.summary}</div>
+                <div className="mt-0.5 text-[10px] text-amber-300">{labels.readMore}</div>
               </div>
-              <div className="text-[11px] text-emerald-100/50">{n.date}</div>
-              <div className="mt-0.5 line-clamp-1 text-[11px] text-emerald-100/70">{n.summary}</div>
-              <div className="mt-0.5 text-[10px] text-amber-300">Baca selengkapnya</div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0" style={{color:"#FFD76A"}}/>
-          </button>
-        ))}
+              <ChevronRight className="h-4 w-4 shrink-0" style={{color:"#FFD76A"}}/>
+            </button>
+          );
+        })}
         <button
           type="button"
           onClick={() => { tap(); setShowAll((v) => !v); }}
           className="mt-1 rounded-lg gold-border py-2 text-sm gold-text transition active:scale-[.98]"
         >
-          {showAll ? "Show Less" : "View All News"}
+          {showAll ? labels.showLess : labels.viewAll}
         </button>
       </div>
 
@@ -467,24 +772,25 @@ function News() {
           onClick={() => setSelected(null)}
         >
           <div
+            dir={isRtl ? "rtl" : "ltr"}
             className="max-h-[82dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-amber-400/40 bg-[#0b1a12] p-5 text-white"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-xs text-amber-300">{selected.tag} · {selected.date}</div>
-                <h3 className="mt-1 text-base font-semibold leading-snug">{selected.title}</h3>
+                <div className="text-xs text-amber-300">{(selected.locales[lang] ?? selected.locales.id).tag} · {selected.date}</div>
+                <h3 className="mt-1 text-base font-semibold leading-snug">{(selected.locales[lang] ?? selected.locales.id).title}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelected(null)}
                 className="rounded-lg border border-white/20 px-2.5 py-1 text-xs text-white/80"
               >
-                Tutup
+                {labels.close}
               </button>
             </div>
             <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-emerald-50/90">
-              {selected.body}
+              {(selected.locales[lang] ?? selected.locales.id).body}
             </p>
           </div>
         </div>
