@@ -802,6 +802,9 @@ function News() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
 
 /* ---------- Page ---------- */
 function Index() {
