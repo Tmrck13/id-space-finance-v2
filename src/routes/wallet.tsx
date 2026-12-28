@@ -2,8 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState, useEffect, useRef } from "react";
 import {
   Wallet as WalletIcon, ArrowDownToLine, ArrowUpFromLine, ArrowDownUp,
-  Gift, History as HistoryIcon, Coins, Sparkles, X, Loader2, Check,
-  AlertCircle, Clock, CheckCircle2, XCircle,
+  Gift, History as HistoryIcon, Coins, Sparkles, X, Loader2,
+  AlertCircle, Clock, CheckCircle2, XCircle, BookmarkCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPiTopup, isTopupBackendConfigured, readTopupWallet } from "@/lib/pi-topup-client";
 import type { TopupResult } from "@/lib/pi-topup";
 import { usePiAuth } from "@/lib/pi-auth";
+import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/wallet")({
   component: WalletPage,
@@ -33,6 +34,10 @@ export const Route = createFileRoute("/wallet")({
     ],
   }),
 });
+
+const PI_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
+const normalizePiAddress = (v: string) => v.trim().toUpperCase();
+const isValidPiAddress = (v: string) => PI_ADDRESS_RE.test(normalizePiAddress(v));
 
 /* ---- Deposit amounts ---- */
 const DEPOSIT_OPTIONS = [
@@ -64,7 +69,6 @@ function WalletPage() {
     enabled: topupConfigured && hasWalletIdentity,
     retry: false,
   });
-  // Never display a local deposit as a signed-in wallet balance.
   const balance = topupWallet.data ? Number(topupWallet.data.wallet.idpoints_balance) : account.signedIn ? account.idpointsBalance : hasWalletIdentity ? 0 : localBalance;
   const { txs } = useTransactions();
   const { items: swaps } = useSwapHistory();
@@ -76,6 +80,62 @@ function WalletPage() {
     () => (m.usdIdr > 0 ? idrValue / m.usdIdr : 0),
     [idrValue, m.usdIdr],
   );
+
+  /* Saved Pi Wallet Address state */
+  const [savedAddress, setSavedAddress] = useState("");
+  const [addressInput, setAddressInput] = useState("");
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user || !active) return;
+        const { data } = await supabase
+          .from("profiles")
+          .select("pi_wallet_address")
+          .eq("id", user.id)
+          .maybeSingle();
+        const addr = typeof data?.pi_wallet_address === "string" ? normalizePiAddress(data.pi_wallet_address) : "";
+        if (active && addr) {
+          setSavedAddress(addr);
+          setAddressInput(addr);
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const savePiAddress = async () => {
+    const normalized = normalizePiAddress(addressInput);
+    if (!isValidPiAddress(normalized)) {
+      toast.error("Alamat dompet Pi harus diawali G dan terdiri dari 56 karakter.");
+      return;
+    }
+    setSavingAddress(true);
+    try {
+      const { data: { user }, error: authErr } = await supabase.auth.getUser();
+      if (authErr || !user) {
+        toast.error("Silakan masuk akun terlebih dahulu untuk menyimpan alamat.");
+        return;
+      }
+      const { error } = await supabase
+        .from("profiles")
+        .update({ pi_wallet_address: normalized })
+        .eq("id", user.id);
+      if (error) {
+        toast.error("Gagal menyimpan alamat dompet. Coba lagi.");
+        return;
+      }
+      setSavedAddress(normalized);
+      setAddressInput(normalized);
+      setWithdrawAddress(normalized);
+      toast.success("Alamat dompet Pi tersimpan.");
+    } finally {
+      setSavingAddress(false);
+    }
+  };
 
   /* Deposit modal state */
   const [depositOpen, setDepositOpen] = useState(false);
@@ -92,7 +152,6 @@ function WalletPage() {
   const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
 
   const openDeposit = () => {
-    // A pending payment must be reconciled, not replaced with another charge.
     if (depositResult?.status !== "pending") {
       setDepositStep("select");
       setDepositResult(null);
@@ -129,7 +188,7 @@ function WalletPage() {
   const openWithdraw = () => {
     setWithdrawStep("form");
     setWithdrawAmount("");
-    setWithdrawAddress("");
+    setWithdrawAddress(savedAddress);
     setWithdrawTxId(null);
     setWithdrawOpen(true);
   };
@@ -138,21 +197,22 @@ function WalletPage() {
     const amt = parseInt(withdrawAmount.replace(/,/g, ""), 10);
     if (!amt || amt < 100) { toast.error("Minimum withdrawal: 100 IDPoints"); return; }
     if (amt > balance) { toast.error("Insufficient balance"); return; }
-    if (!withdrawAddress.trim()) { toast.error("Please enter your Pi wallet address"); return; }
+    if (!isValidPiAddress(withdrawAddress)) { toast.error("Enter a valid 56-character Pi wallet address starting with G"); return; }
     const txId = createPendingWithdraw(amt, `Withdraw ${amt.toLocaleString()} IDPoints`);
     if (!txId) { toast.error("Insufficient balance"); return; }
     setWithdrawTxId(txId);
     setWithdrawStep("confirming");
-    // Simulate admin processing (5 seconds → approved in demo)
     setTimeout(() => {
       setWithdrawStep("done");
       toast.success("Withdrawal submitted for review");
     }, 5000);
   };
 
+  const addressValid = isValidPiAddress(addressInput);
+
   return (
     <AppShell active="Wallet">
-      <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-4xl min-w-0">
         <div className="mb-4 text-center">
           <div className="text-[11px] tracking-[.4em] gold-text uppercase">IDPI • Wallet</div>
           <h1 className="mt-1 font-display text-3xl gold-shimmer">My Wallet</h1>
@@ -172,6 +232,43 @@ function WalletPage() {
             sub={`Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}`}
             color="#56FF76"
           />
+        </div>
+
+        {/* Pi Wallet Address Binding */}
+        <div className="glass-card p-4 mt-4 space-y-2.5">
+          <SectionTitle icon={<BookmarkCheck className="h-4 w-4"/>} title="PI WALLET ADDRESS"/>
+          <p className="text-xs text-emerald-100/70">
+            Ikatan alamat referensi akun (56 karakter diawali <span className="font-mono text-amber-200">G</span>). Tidak memicu transfer saldo live.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              value={addressInput}
+              onChange={(e) => setAddressInput(normalizePiAddress(e.target.value))}
+              placeholder="G... (56 karakter)"
+              maxLength={56}
+              className="min-w-0 flex-1 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-mono text-white outline-none"
+              style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}
+            />
+            <button
+              type="button"
+              onClick={() => void savePiAddress()}
+              disabled={!addressValid || savingAddress}
+              className="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+              style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
+            >
+              {savingAddress ? "Menyimpan…" : "Simpan Alamat"}
+            </button>
+          </div>
+          {addressInput.length > 0 && !addressValid && (
+            <p className="text-[11px]" style={{ color: "#FF9F76" }}>
+              Format alamat belum valid (harus diawali G, huruf/angka Base32, tepat 56 karakter).
+            </p>
+          )}
+          {savedAddress && (
+            <p className="text-[11px] text-emerald-200/80 break-all font-mono">
+              Tersimpan: {savedAddress}
+            </p>
+          )}
         </div>
 
         {/* Actions */}
@@ -383,7 +480,8 @@ function WithdrawFlow({
   );
 
   const parsedAmount = parseInt(amount.replace(/,/g, ""), 10) || 0;
-  const isValid = parsedAmount >= 100 && parsedAmount <= balance && address.trim().length > 0;
+  const addressValid = isValidPiAddress(address);
+  const isValid = parsedAmount >= 100 && parsedAmount <= balance && addressValid;
 
   return (
     <div className="space-y-4">
@@ -406,6 +504,7 @@ function WithdrawFlow({
             style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}
           />
           <button
+            type="button"
             onClick={() => setAmount(String(balance))}
             className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] px-2 py-0.5 rounded-full gold-border gold-text"
           >
@@ -424,11 +523,15 @@ function WithdrawFlow({
         <label className="block text-[11px] uppercase tracking-widest gold-text mb-1.5">Your Pi Wallet Address</label>
         <input
           value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder="Enter Pi wallet address…"
+          onChange={(e) => setAddress(normalizePiAddress(e.target.value))}
+          placeholder="G... (56 karakter)"
+          maxLength={56}
           className="w-full bg-transparent rounded-xl px-4 py-3 text-white outline-none text-sm font-mono"
           style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}
         />
+        {address.length > 0 && !addressValid && (
+          <p className="mt-1 text-[11px]" style={{ color: "#FF9F76" }}>Format alamat Pi belum valid (G + 55 karakter Base32).</p>
+        )}
       </div>
 
       {parsedAmount > 0 && parsedAmount <= balance && (
@@ -521,16 +624,16 @@ function BalanceCard({ symbol, label, value, sub, color }: {
   symbol: string; label: string; value: string; sub: string; color: string;
 }) {
   return (
-    <div className="glass-card p-4 flex items-center gap-4">
+    <div className="glass-card p-4 flex items-center gap-4 min-w-0">
       <GoldRing size={64}>
         <span className="text-2xl font-bold" style={{ color }}>{symbol}</span>
       </GoldRing>
-      <div className="flex-1">
+      <div className="flex-1 min-w-0">
         <div className="text-[10px] uppercase tracking-widest text-emerald-100/60">{label}</div>
-        <div className="text-2xl font-semibold text-white font-mono">{value}</div>
+        <div className="text-2xl font-semibold text-white font-mono truncate">{value}</div>
         <div className="text-[11px] gold-text">{sub}</div>
       </div>
-      <Coins className="h-4 w-4 opacity-50" style={{ color }}/>
+      <Coins className="h-4 w-4 opacity-50 shrink-0" style={{ color }}/>
     </div>
   );
 }
@@ -566,5 +669,6 @@ function Empty({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Suppress unused import warning
 void WalletIcon;
+void StatusIcon;
+void StatusBadge;
