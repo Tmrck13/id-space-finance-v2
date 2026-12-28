@@ -51,12 +51,11 @@ export function MemberCardDialog({ open, onOpenChange, uid, username }: { open: 
     <MemberIdentityRow label="Username" value={`@${username.replace(/^@/, "")}`} copy/>
     <MemberIdentityRow label="Pi UID" value={uid} mono copy/>
     <div className="min-w-0 break-all font-mono text-[10px] text-emerald-100/70">{payload}</div>
-    <MemberCopyButton value={payload} label="Salin Payload" showLabel/>
     <button type="button" disabled={!blob} className="relative z-10 flex cursor-pointer items-center justify-center gap-2 rounded-xl gold-border py-3 gold-text disabled:opacity-50" onClick={async () => {
       if (!blob) return;
       const result = await deliverMemberPng(blob, payload);
       if (result === "copied") toast("Unduhan diblokir atau dibatalkan. Payload tersalin.");
-      else if (result === "failed") toast.error("Unduhan gagal. Gunakan Salin Payload atau salin teks manual.");
+      else if (result === "failed") toast.error("Unduhan gagal. Gunakan Salin Payload di bawah atau salin teks manual.");
       else if (result === "download") toast("Jika file tidak muncul, gunakan Salin Payload di bawah.");
     }}><Download className="h-4 w-4"/>Unduh PNG</button>
     <MemberCopyButton value={payload} label="Salin Payload jika Unduhan di Blokir" showLabel/>
