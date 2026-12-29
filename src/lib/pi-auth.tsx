@@ -108,9 +108,10 @@ async function tryBridgeAuth(
     username?: string;
     email?: string;
     password?: string;
+    session?: { access_token: string; refresh_token: string } | null;
     error?: string;
   };
-  if (!res.ok || !data.ok || !data.piUid || !data.email || !data.password) {
+  if (!res.ok || !data.ok || !data.piUid) {
     throw new Error(data.error || `Bridge failed (${res.status})`);
   }
 
@@ -120,19 +121,29 @@ async function tryBridgeAuth(
   try {
     const { supabase } = await import("@/integrations/supabase/client");
 
-    // Cek dulu apakah sesi Supabase Auth sudah aktif
     const existing = await supabase.auth.getSession();
     if (!existing.data.session?.user?.id) {
-      const signed = await supabase.auth.signInWithPassword({
-        email: data.email,
-        password: data.password,
-      });
-      if (signed.error || !signed.data?.session) {
-        throw new Error(signed.error?.message || "Supabase signInWithPassword failed");
+      if (data.session?.access_token && data.session?.refresh_token) {
+        const setRes = await supabase.auth.setSession({
+          access_token: data.session.access_token,
+          refresh_token: data.session.refresh_token,
+        });
+        if (setRes.error || !setRes.data?.session) {
+          throw new Error(setRes.error?.message || "Supabase setSession failed");
+        }
+      } else if (data.email && data.password) {
+        const signed = await supabase.auth.signInWithPassword({
+          email: data.email,
+          password: data.password,
+        });
+        if (signed.error || !signed.data?.session) {
+          throw new Error(signed.error?.message || "Supabase signInWithPassword failed");
+        }
+      } else {
+        throw new Error("Bridge returned no session or credentials");
       }
     }
 
-    // Pastikan getSession() terbaca ulang agar listener Auth di checkin-store sinkron
     await supabase.auth.getSession();
 
     try {
