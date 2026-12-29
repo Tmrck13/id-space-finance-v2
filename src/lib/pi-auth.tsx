@@ -107,10 +107,10 @@ async function tryBridgeAuth(
     piUid?: string;
     username?: string;
     email?: string;
-    tokenHash?: string;
+    password?: string;
     error?: string;
   };
-  if (!res.ok || !data.ok || !data.piUid || !data.tokenHash) {
+  if (!res.ok || !data.ok || !data.piUid || !data.email || !data.password) {
     throw new Error(data.error || `Bridge failed (${res.status})`);
   }
 
@@ -120,26 +120,15 @@ async function tryBridgeAuth(
   try {
     const { supabase } = await import("@/integrations/supabase/client");
 
-    // Cek dulu apakah sesi Supabase Auth sudah aktif untuk user ini
+    // Cek dulu apakah sesi Supabase Auth sudah aktif
     const existing = await supabase.auth.getSession();
-    const existingUserId = existing.data.session?.user?.id ?? null;
-
-    if (!existingUserId) {
-      let verified = await supabase.auth.verifyOtp({
-        type: "magiclink",
-        token_hash: data.tokenHash,
+    if (!existing.data.session?.user?.id) {
+      const signed = await supabase.auth.signInWithPassword({
+        email: data.email,
+        password: data.password,
       });
-
-      if ((verified.error || !verified.data?.session) && data.email) {
-        verified = await supabase.auth.verifyOtp({
-          type: "email",
-          email: data.email,
-          token: data.tokenHash,
-        });
-      }
-
-      if (verified.error || !verified.data?.session) {
-        throw new Error(verified.error?.message || "Supabase OTP returned no session");
+      if (signed.error || !signed.data?.session) {
+        throw new Error(signed.error?.message || "Supabase signInWithPassword failed");
       }
     }
 
