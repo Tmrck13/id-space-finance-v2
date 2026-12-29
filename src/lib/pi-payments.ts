@@ -27,7 +27,7 @@ interface PiCreatePaymentSDK {
       onCancel: (paymentId: string) => void;
       onError: (error: Error, payment?: PiPaymentDTO) => void;
     },
-  ) => Promise<unknown>;
+  ) => Promise<unknown> | unknown;
 }
 
 function getPi(): PiCreatePaymentSDK | null {
@@ -67,21 +67,26 @@ export function isPiBrowser(): boolean {
   return getPi() !== null;
 }
 
-async function authHeader(): Promise<Record<string, string>> {
+async function getAccessToken(): Promise<string | null> {
   try {
     const { supabase } = await import("@/integrations/supabase/client");
     const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    return data.session?.access_token ?? null;
   } catch {
-    return {};
+    return null;
   }
 }
 
+async function authHeader(): Promise<Record<string, string>> {
+  const token = await getAccessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const headers = await authHeader();
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeader()) },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   const json = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
@@ -144,77 +149,96 @@ export const PiPayments = {
         receiverWallet: PI_U2A_RECEIVER_WALLET,
       });
 
-      pi.createPayment(
-        { amount: product.amount, memo: product.memo, metadata: mergedMetadata },
-        {
-          onReadyForServerApproval: async (paymentId) => {
-            currentPaymentId = paymentId;
-            console.info("[pi-payments] ready for server approval", { paymentId });
-            try {
-              await postJson("/api/public/pi/approve", {
+      const callbacks = {
+        onReadyForServerApproval: async (paymentId: string) => {
+          currentPaymentId = paymentId;
+          console.info("[pi-payments] ready for server approval", { paymentId });
+          try {
+            await postJson("/api/public/pi/approve", {
+              paymentId,
+              productId: product.id,
+              username: req.username,
+              userUid: req.userUid,
+              expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
+            });
+          } catch (err) {
+            done({
+              status: "error",
+              paymentId,
+              message: err instanceof Error ? err.message : "Approval failed",
+            });
+          }
+        },
+        onReadyForServerCompletion: async (paymentId: string, txid: string) => {
+          currentPaymentId = paymentId;
+          console.info("[pi-payments] ready for server completion", { paymentId, txid });
+          try {
+            const res = await postJson<{ ok: true; reward?: { idpoints: number } }>(
+              "/api/public/pi/complete",
+              {
                 paymentId,
-                productId: product.id,
-                username: req.username,
+                txid,
                 userUid: req.userUid,
                 expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
-              });
-            } catch (err) {
-              done({
-                status: "error",
-                paymentId,
-                message: err instanceof Error ? err.message : "Approval failed",
-              });
-            }
-          },
-          onReadyForServerCompletion: async (paymentId, txid) => {
-            currentPaymentId = paymentId;
-            console.info("[pi-payments] ready for server completion", { paymentId, txid });
-            try {
-              const res = await postJson<{ ok: true; reward?: { idpoints: number } }>(
-                "/api/public/pi/complete",
-                {
-                  paymentId,
-                  txid,
-                  userUid: req.userUid,
-                  expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
-                },
-              );
-              done({ status: "completed", paymentId, txid, reward: res.reward });
-            } catch (err) {
-              done({
-                status: "error",
-                paymentId,
-                message: err instanceof Error ? err.message : "Completion failed",
-              });
-            }
-          },
-          onCancel: (paymentId) => {
-            console.info("[pi-payments] payment cancelled", { paymentId });
-            done({ status: "cancelled", paymentId, message: "Payment cancelled" });
-          },
-          onError: (error) => {
-            console.error("[pi-payments] payment error", { paymentId: currentPaymentId, error });
+              },
+            );
+            done({ status: "completed", paymentId, txid, reward: res.reward });
+          } catch (err) {
+            done({
+              status: "error",
+              paymentId,
+              message: err instanceof Error ? err.message : "Completion failed",
+            });
+          }
+        },
+        onCancel: (paymentId: string) => {
+          console.info("[pi-payments] payment cancelled", { paymentId });
+          done({ status: "cancelled", paymentId, message: "Payment cancelled" });
+        },
+        onError: (error: Error) => {
+          console.error("[pi-payments] payment error", { paymentId: currentPaymentId, error });
+          done({
+            status: "error",
+            paymentId: currentPaymentId,
+            message: error?.message || "Payment error",
+          });
+        },
+      };
+
+      try {
+        const sdkPromise = pi.createPayment(
+          { amount: product.amount, memo: product.memo, metadata: mergedMetadata },
+          callbacks,
+        );
+        if (sdkPromise && typeof (sdkPromise as Promise<unknown>).catch === "function") {
+          (sdkPromise as Promise<unknown>).catch((err: unknown) => {
             done({
               status: "error",
               paymentId: currentPaymentId,
-              message: error?.message || "Payment error",
+              message: err instanceof Error ? err.message : "Payment failed to start",
             });
-          },
-        },
-      ).catch((err: unknown) => {
+          });
+        }
+      } catch (err: unknown) {
         done({
           status: "error",
+          paymentId: currentPaymentId,
           message: err instanceof Error ? err.message : "Payment failed to start",
         });
-      });
+      }
     });
   },
 
   async getRewardBalance(userUid: string): Promise<number> {
     try {
-      const res = await fetch(`/api/public/pi/rewards?userUid=${encodeURIComponent(userUid)}`, {
-        headers: await authHeader(),
-      });
+      const headers = await authHeader();
+      if (!headers.Authorization) return 0;
+
+      const res = await fetch(
+        `/api/public/pi/rewards?userUid=${encodeURIComponent(userUid)}`,
+        { headers },
+      );
+      if (!res.ok) return 0;
       const json = (await res.json()) as { ok?: boolean; balance?: { idpoints: number } };
       return Number(json?.balance?.idpoints ?? 0) || 0;
     } catch {
