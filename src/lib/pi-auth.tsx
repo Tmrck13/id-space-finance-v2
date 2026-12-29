@@ -115,36 +115,30 @@ async function tryBridgeAuth(
   }
 
   const verifiedUser: PiUser = { uid: data.piUid, username: data.username || "" };
-  let walletError: string | null = null;
 
-  try {
-    const { supabase } = await import("@/integrations/supabase/client");
+  const { supabase } = await import("@/integrations/supabase/client");
 
-    const existing = await supabase.auth.getSession();
-    if (!existing.data.session?.user?.id) {
-      if (!data.tokenHash) {
-        throw new Error("Bridge returned no tokenHash");
-      }
-      const verified = await supabase.auth.verifyOtp({
-        type: "magiclink",
-        token_hash: data.tokenHash,
-      });
-      if (verified.error || !verified.data?.session) {
-        throw new Error(verified.error?.message || "Supabase verifyOtp failed");
-      }
+  const existing = await supabase.auth.getSession();
+  if (!existing.data.session?.user?.id) {
+    if (!data.tokenHash) {
+      throw new Error("Bridge returned no tokenHash");
     }
-
-    await supabase.auth.getSession();
-
-    try {
-      await resolveWalletUser(supabase, verifiedUser.uid);
-    } catch { /* trigger handle_new_user menangani wallet */ }
-  } catch (err) {
-    walletError = err instanceof Error ? err.message : "Supabase session unavailable";
-    toast.error(`Session error: ${walletError}`);
+    const verified = await supabase.auth.verifyOtp({
+      type: "magiclink",
+      token_hash: data.tokenHash,
+    });
+    if (verified.error || !verified.data?.session) {
+      throw new Error(verified.error?.message || "Supabase verifyOtp failed");
+    }
   }
 
-  return { user: verifiedUser, walletError };
+  await supabase.auth.getSession();
+
+  try {
+    await resolveWalletUser(supabase, verifiedUser.uid);
+  } catch { /* trigger handle_new_user menangani wallet */ }
+
+  return { user: verifiedUser, walletError: null };
 }
 
 async function validateOnBackend(
