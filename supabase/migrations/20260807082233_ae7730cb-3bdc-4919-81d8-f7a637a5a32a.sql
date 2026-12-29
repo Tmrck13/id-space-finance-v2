@@ -20,38 +20,50 @@ USING (user_id = auth.uid() OR public.is_moderator());
 
 -- 2) portfolio: writes are owner-only; admins keep read-only visibility
 DROP POLICY IF EXISTS "own portfolio all" ON public.portfolio;
+DROP POLICY IF EXISTS "portfolio read own or admin" ON public.portfolio;
 CREATE POLICY "portfolio read own or admin"
 ON public.portfolio FOR SELECT TO authenticated
 USING (user_id = auth.uid() OR public.is_admin());
+
+DROP POLICY IF EXISTS "portfolio insert own" ON public.portfolio;
 CREATE POLICY "portfolio insert own"
 ON public.portfolio FOR INSERT TO authenticated
 WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "portfolio update own" ON public.portfolio;
 CREATE POLICY "portfolio update own"
 ON public.portfolio FOR UPDATE TO authenticated
 USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "portfolio delete own" ON public.portfolio;
 CREATE POLICY "portfolio delete own"
 ON public.portfolio FOR DELETE TO authenticated
 USING (user_id = auth.uid());
 
 -- 3) moderator scope: content management only (no roles, settings, wallets, balances, profiles)
+DROP POLICY IF EXISTS "moderators manage banners" ON public.banners;
 CREATE POLICY "moderators manage banners"
 ON public.banners FOR ALL TO authenticated
 USING (public.is_moderator()) WITH CHECK (public.is_moderator());
 
+DROP POLICY IF EXISTS "moderators manage running_text" ON public.running_text;
 CREATE POLICY "moderators manage running_text"
 ON public.running_text FOR ALL TO authenticated
 USING (public.is_moderator()) WITH CHECK (public.is_moderator());
 
+DROP POLICY IF EXISTS "moderators manage notifications" ON public.notifications;
 CREATE POLICY "moderators manage notifications"
 ON public.notifications FOR ALL TO authenticated
 USING (public.is_moderator()) WITH CHECK (public.is_moderator());
 
+DROP POLICY IF EXISTS "moderators manage missions" ON public.missions;
 CREATE POLICY "moderators manage missions"
 ON public.missions FOR ALL TO authenticated
 USING (public.is_moderator()) WITH CHECK (public.is_moderator());
 
 -- moderators may review activity logs, but only admins/service role write them
 DROP POLICY IF EXISTS "admins read logs" ON public.admin_logs;
+DROP POLICY IF EXISTS "admins and moderators read logs" ON public.admin_logs;
 CREATE POLICY "admins and moderators read logs"
 ON public.admin_logs FOR SELECT TO authenticated
 USING (public.is_moderator());
