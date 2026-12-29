@@ -1,10 +1,11 @@
+// Path: src/routes/checkin.tsx
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCheck, Check, Flame, Gift, Loader2, Sparkles, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle } from "@/components/idspace/shell";
 import { CYCLE_7_TOTAL, DAY_30_STREAK_BONUS, msUntil, useServerCheckin } from "@/lib/checkin-store";
-import { isPiBrowserContext, triggerPiAd } from "@/lib/piAds";
+import { isPiBrowserContext, showRewardedAdWithGate } from "@/lib/piAds";
 
 export const Route = createFileRoute("/checkin")({
   component: CheckinPage,
@@ -54,7 +55,7 @@ function CheckinPage() {
   const claimInFlight = useRef(false);
 
   // Live countdown tick — 1s interval. Time reference is the SERVER clock
-  // (nextClaimAt/serverNow), never the device clock alone.
+  // (nextClaimAt/serverNow, UTC midnight reset), never the device clock alone.
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(t);
@@ -87,27 +88,37 @@ function CheckinPage() {
   const progressPct = Math.min(100, (status.streak / streakTotalCap) * 100);
 
   const handleClaim = useCallback(async () => {
+    // Pra-cek (UI & Cache)
     if (!canClaim || claiming || claimInFlight.current) return;
     claimInFlight.current = true;
     const isPi = isPiBrowserContext();
     setWaitingForAd(isPi);
 
     try {
-      // Iklan opsional: ditutup (X), gagal, atau tidak tersedia tidak boleh memblokir klaim.
+      // Langkah 1 & 2: Tampilkan iklan dulu, tunggu selesai / ditutup (X), lalu putuskan izin klaim.
       if (isPi) {
-        try {
-          await Promise.race([
-            triggerPiAd("rewarded"),
-            new Promise((resolve) => setTimeout(resolve, 15_000)),
-          ]);
-        } catch (adErr) {
-          console.warn("[checkin] triggerPiAd skipped/closed:", adErr);
+        const adGate = await Promise.race([
+          showRewardedAdWithGate("rewarded"),
+          new Promise<{ allowed: true; outcome: "no_fill"; detail: string }>((resolve) =>
+            setTimeout(() => resolve({ allowed: true, outcome: "no_fill", detail: "ad_timeout_15s" }), 15_000),
+          ),
+        ]);
+
+        if (!adGate.allowed) {
+          toast.error("Klaim dibatalkan karena iklan tidak selesai atau gagal dimuat.");
+          return;
+        }
+
+        if (adGate.outcome === "no_fill" || adGate.outcome === "unavailable") {
+          toast.info("Iklan belum tersedia saat ini, klaim tetap diproses.");
         }
       }
       setWaitingForAd(false);
 
-      // Eksekusi klaim 1x ke server/RPC; otoritas day, streak, dan wallet ada di database.
+      // Langkah 3: Eksekusi klaim 1x ke server/RPC (reset UTC di qpkxhwijzevijjcbukfj).
       const res = await claim();
+
+      // Langkah 4: Sinkronisasi UI & Timer dari server.
       await refetch();
 
       if (res.claimed) {
