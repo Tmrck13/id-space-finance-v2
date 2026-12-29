@@ -37,8 +37,17 @@ function stripCycleRpText(text: string): string {
     .trim();
 }
 
+function formatClaimError(err: unknown): string {
+  if (err && typeof err === "object") {
+    const e = err as { code?: string; message?: string; details?: string };
+    const msg = e.message || e.details || "Claim failed. Please try again.";
+    return e.code ? `${e.code}: ${msg}` : msg;
+  }
+  return err instanceof Error ? err.message : "Claim failed. Please try again.";
+}
+
 function CheckinPage() {
-  const { signedIn, loading, error, status, schedule, claiming, claim } = useServerCheckin();
+  const { signedIn, loading, error, status, schedule, claiming, claim, refetch } = useServerCheckin();
   const [confetti, setConfetti] = useState(false);
   const [tick, setTick] = useState(0);
   const [waitingForAd, setWaitingForAd] = useState(false);
@@ -80,29 +89,45 @@ function CheckinPage() {
   const handleClaim = useCallback(async () => {
     if (!canClaim || claiming || claimInFlight.current) return;
     claimInFlight.current = true;
-    setWaitingForAd(isPiBrowserContext());
+    const isPi = isPiBrowserContext();
+    setWaitingForAd(isPi);
+
     try {
-      // Optional, user-triggered ad only. A missing or failed ad never blocks the claim.
-      await triggerPiAd("rewarded");
+      // Iklan opsional: ditutup (X), gagal, atau tidak tersedia tidak boleh memblokir klaim.
+      if (isPi) {
+        try {
+          await Promise.race([
+            triggerPiAd("rewarded"),
+            new Promise((resolve) => setTimeout(resolve, 15_000)),
+          ]);
+        } catch (adErr) {
+          console.warn("[checkin] triggerPiAd skipped/closed:", adErr);
+        }
+      }
       setWaitingForAd(false);
-      // The server decides day + amount; the button sends nothing.
+
+      // Eksekusi klaim 1x ke server/RPC; otoritas day, streak, dan wallet ada di database.
       const res = await claim();
+      await refetch();
+
       if (res.claimed) {
-        toast.success(`+${Number(res.amount ?? 0).toLocaleString()} IDPoints (Day ${res.day})`);
+        const rewardAmt = Number(res.amount ?? nextReward ?? 0);
+        toast.success(`+${rewardAmt.toLocaleString()} IDPoints (Day ${res.day ?? status.nextDay})`);
         if (res.cycleCompleted) {
           setConfetti(true);
           setTimeout(() => setConfetti(false), 4000);
         }
       } else {
-        toast.error("Already claimed. Come back later.");
+        toast.error(res.reason || "Already claimed. Come back later.");
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Claim failed. Please try again.");
+      console.error("[checkin] claim failed:", e);
+      toast.error(formatClaimError(e));
     } finally {
       claimInFlight.current = false;
       setWaitingForAd(false);
     }
-  }, [canClaim, claiming, claim]);
+  }, [canClaim, claiming, claim, refetch, nextReward, status.nextDay]);
 
   return (
     <AppShell active="Check-In">
@@ -258,6 +283,7 @@ function CheckinPage() {
               </>
             )}
             <button
+              type="button"
               onClick={handleClaim}
               disabled={!canClaim || claiming || waitingForAd}
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-black transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
