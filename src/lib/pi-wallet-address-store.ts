@@ -64,6 +64,9 @@ export function usePiWalletAddress(piUid?: string) {
 
       const w = wallet.data as Record<string, unknown> | null;
       const p = profile.data as Record<string, unknown> | null;
+      if ((w && w["user_id"] !== verifiedId) || (p && p["id"] !== verifiedId)) {
+        throw new Error("Data wallet tidak cocok dengan akun.");
+      }
       const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
 
       let cached = "";
@@ -74,12 +77,12 @@ export function usePiWalletAddress(piUid?: string) {
       }
 
       const address = selectPiAddress(
+        meta["pi_wallet_address"],
         w?.["pi_wallet_address"],
         w?.["wallet_address"],
         w?.["address"],
         p?.["pi_wallet_address"],
         p?.["wallet_address"],
-        meta["pi_wallet_address"],
         cached
       );
 
@@ -119,16 +122,6 @@ export function usePiWalletAddress(piUid?: string) {
 
       if ((await resolveWalletUser(client, piUid)) !== verifiedId) {
         throw new Error("Akun berubah saat menyimpan alamat.");
-      }
-
-      // Sinkronkan ke wallets jika tersedia (abaikan jika RLS memblokir update langsung)
-      try {
-        await client
-          .from("wallets")
-          .update({ pi_wallet_address: address })
-          .eq("user_id", verifiedId);
-      } catch {
-        /* Optional DB sync. */
       }
 
       try {

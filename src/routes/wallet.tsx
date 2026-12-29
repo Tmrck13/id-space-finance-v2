@@ -3,7 +3,7 @@ import { useMemo, useState, useEffect, useRef } from "react";
 import {
   Wallet as WalletIcon, ArrowDownToLine, ArrowUpFromLine, ArrowDownUp,
   Gift, History as HistoryIcon, Coins, Sparkles, X, Loader2,
-  AlertCircle, Clock, CheckCircle2, XCircle, BookmarkCheck,
+  AlertCircle, Clock, CheckCircle2, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
@@ -19,6 +19,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPiTopup, isTopupBackendConfigured, readTopupWallet } from "@/lib/pi-topup-client";
 import type { TopupResult } from "@/lib/pi-topup";
 import { usePiAuth } from "@/lib/pi-auth";
+import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
+import { validPiAddress } from "@/lib/pi-wallet-address";
+
+const normalizePiAddress = (value: string) => value.trim().toUpperCase();
+const isValidPiAddress = (value: string) => validPiAddress(normalizePiAddress(value));
 
 export const Route = createFileRoute("/wallet")({
   component: WalletPage,
@@ -33,10 +38,6 @@ export const Route = createFileRoute("/wallet")({
     ],
   }),
 });
-
-const PI_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
-const normalizePiAddress = (v: string) => v.trim().toUpperCase();
-const isValidPiAddress = (v: string) => PI_ADDRESS_RE.test(normalizePiAddress(v));
 
 /* ---- Deposit amounts ---- */
 const DEPOSIT_OPTIONS = [
@@ -86,8 +87,6 @@ function WalletPage() {
 
   /* Saved Pi Wallet Address state */
   const [savedAddress, setSavedAddress] = useState("");
-  const [addressInput, setAddressInput] = useState("");
-  const [savingAddress, setSavingAddress] = useState(false);
 
   /* Deposit modal state */
   const [depositOpen, setDepositOpen] = useState(false);
@@ -102,47 +101,6 @@ function WalletPage() {
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawAddress, setWithdrawAddress] = useState("");
   const [withdrawTxId, setWithdrawTxId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!piUid) {
-      setSavedAddress("");
-      setAddressInput("");
-      return;
-    }
-    try {
-      const cached = localStorage.getItem(`idspace_pi_wallet_${piUid}`);
-      if (cached && isValidPiAddress(cached)) {
-        const normalized = normalizePiAddress(cached);
-        setSavedAddress(normalized);
-        setAddressInput(normalized);
-      }
-    } catch { /* ignore */ }
-  }, [piUid]);
-
-  const addressValid = isValidPiAddress(addressInput);
-  const canSaveAddress = isPiSignedIn && addressValid && !savingAddress;
-
-  const savePiAddress = () => {
-    if (!isPiSignedIn || !piUid) {
-      toast.error("Silakan Sign In dengan autentikasi Pi terlebih dahulu.");
-      return;
-    }
-    const normalized = normalizePiAddress(addressInput);
-    if (!isValidPiAddress(normalized)) {
-      toast.error("Alamat dompet Pi harus diawali G dan terdiri dari 56 karakter.");
-      return;
-    }
-    setSavingAddress(true);
-    try {
-      localStorage.setItem(`idspace_pi_wallet_${piUid}`, normalized);
-      setSavedAddress(normalized);
-      setAddressInput(normalized);
-      setWithdrawAddress(normalized);
-      toast.success("Alamat dompet Pi tersimpan untuk akun Pi ini.");
-    } finally {
-      setSavingAddress(false);
-    }
-  };
 
   const openDeposit = () => {
     if (depositResult?.status !== "pending") {
@@ -224,59 +182,9 @@ function WalletPage() {
           />
         </div>
 
-        {/* Pi Wallet Address Binding */}
-        <div className="glass-card p-4 mt-4 space-y-2.5">
-          <SectionTitle icon={<BookmarkCheck className="h-4 w-4"/>} title="PI WALLET ADDRESS"/>
-          <p className="text-xs text-emerald-100/70">
-            {isPiSignedIn
-              ? "Tempel alamat dompet Pi Anda (56 karakter diawali G), lalu klik Simpan Alamat."
-              : "Silakan Sign In dengan autentikasi Pi terlebih dahulu untuk menempel dan menyimpan alamat dompet."}
-          </p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input
-              value={addressInput}
-              disabled={!isPiSignedIn}
-              onChange={(e) => setAddressInput(normalizePiAddress(e.target.value))}
-              placeholder={isPiSignedIn ? "G... (56 karakter)" : "Sign In dengan Pi dulu…"}
-              maxLength={56}
-              className="min-w-0 flex-1 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-mono text-white outline-none disabled:opacity-40 disabled:cursor-not-allowed"
-              style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}
-            />
-            <button
-              type="button"
-              onClick={savePiAddress}
-              disabled={!canSaveAddress}
-              className="shrink-0 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed"
-              style={{
-                background: canSaveAddress
-                  ? "linear-gradient(90deg,#FFD76A,#56FF76)"
-                  : "rgba(255,255,255,.15)",
-              }}
-            >
-              {savingAddress ? "Menyimpan…" : "Simpan Alamat"}
-            </button>
-          </div>
-          {isPiSignedIn && addressInput.length > 0 && !addressValid && (
-            <p className="text-[11px]" style={{ color: "#FF9F76" }}>
-              Format alamat belum valid (harus diawali G, huruf/angka Base32, tepat 56 karakter).
-            </p>
-          )}
-          {savedAddress && (
-            <div className="space-y-2 pt-1">
-              <p className="text-[11px] text-emerald-200/80 break-all font-mono">
-                Tersimpan: {savedAddress}
-              </p>
-              <button
-                type="button"
-                onClick={openDeposit}
-                className="w-full rounded-xl py-2.5 text-xs sm:text-sm font-bold text-black transition active:scale-95"
-                style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
-              >
-                Buy with Pi → IDPoints
-              </button>
-            </div>
-          )}
-        </div>
+        <div className="mt-4"><PiWalletAddress onAddressChange={setSavedAddress}/></div>
+        {savedAddress && <button type="button" onClick={openDeposit} className="mt-3 w-full rounded-xl gold-border py-3 gold-text">Buy with Pi → IDPoints</button>}
+
 
         {/* Actions */}
         {hasWalletIdentity && (!topupConfigured || topupWallet.error) && (

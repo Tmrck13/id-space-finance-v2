@@ -32,7 +32,7 @@ export const Route = createFileRoute("/profile")({
 });
 
 /* Membership levels in order */
-const MEMBERSHIP_LEVELS = REPUTATION_TIERS.map(tier => tier.name);
+const MEMBERSHIP_LEVELS: string[] = REPUTATION_TIERS.map(tier => tier.name);
 const LEVEL_COLORS: Record<string, string> = {
   Explorer: "#56FF76", Pioneer: "#8AE8A2", Builder: "#FFD76A",
   Visionary: "#E5E4E2", Legend: "#FFD76A",

@@ -35,3 +35,20 @@ describe("Identity copy", () => {
     expect(execCommand).toHaveBeenCalledWith("copy"); expect(remove).toHaveBeenCalledOnce();
   });
 });
+describe("PNG delivery fallback", () => {
+  it("copies payload when file delivery fails and never reports a download", async () => {
+    const { deliverMemberPng } = await import("./member-card");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText }, canShare: () => true, share: vi.fn().mockRejectedValue(new Error("blocked")) });
+    const payload = memberPayload("test-pi", "test-user");
+    expect(await deliverMemberPng(new Blob(["png"], {type:"image/png"}), payload)).toBe("copied");
+    expect(writeText).toHaveBeenCalledWith(payload);
+  });
+  it("uses file sharing when supported", async () => {
+    const { deliverMemberPng } = await import("./member-card");
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", {canShare: () => true, share});
+    expect(await deliverMemberPng(new Blob(["png"]), "payload")).toBe("shared");
+    expect(share).toHaveBeenCalledOnce();
+  });
+});
