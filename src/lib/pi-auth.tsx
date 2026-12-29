@@ -107,8 +107,7 @@ async function tryBridgeAuth(
     piUid?: string;
     username?: string;
     email?: string;
-    password?: string;
-    session?: { access_token: string; refresh_token: string } | null;
+    tokenHash?: string;
     error?: string;
   };
   if (!res.ok || !data.ok || !data.piUid) {
@@ -123,24 +122,15 @@ async function tryBridgeAuth(
 
     const existing = await supabase.auth.getSession();
     if (!existing.data.session?.user?.id) {
-      if (data.session?.access_token && data.session?.refresh_token) {
-        const setRes = await supabase.auth.setSession({
-          access_token: data.session.access_token,
-          refresh_token: data.session.refresh_token,
-        });
-        if (setRes.error || !setRes.data?.session) {
-          throw new Error(setRes.error?.message || "Supabase setSession failed");
-        }
-      } else if (data.email && data.password) {
-        const signed = await supabase.auth.signInWithPassword({
-          email: data.email,
-          password: data.password,
-        });
-        if (signed.error || !signed.data?.session) {
-          throw new Error(signed.error?.message || "Supabase signInWithPassword failed");
-        }
-      } else {
-        throw new Error("Bridge returned no session or credentials");
+      if (!data.tokenHash) {
+        throw new Error("Bridge returned no tokenHash");
+      }
+      const verified = await supabase.auth.verifyOtp({
+        type: "magiclink",
+        token_hash: data.tokenHash,
+      });
+      if (verified.error || !verified.data?.session) {
+        throw new Error(verified.error?.message || "Supabase verifyOtp failed");
       }
     }
 
