@@ -113,6 +113,67 @@ export const GUEST_STATUS: CheckinStatus = {
   history: [],
 };
 
+function normalizeCheckinStatus(raw: unknown): CheckinStatus {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Partial<CheckinStatus>;
+  const nextDay = Number(obj.nextDay ?? 1) || 1;
+  const cycleDays = Number(obj.cycleDays ?? 7) || 7;
+  const cycleIndex = Number(obj.cycleIndex ?? Math.ceil(nextDay / cycleDays)) || 1;
+  const cycleStartDay = Number(obj.cycleStartDay ?? (cycleIndex - 1) * cycleDays + 1) || 1;
+
+  return {
+    signedIn: Boolean(obj.signedIn ?? true),
+    canClaim: Boolean(obj.canClaim),
+    streak: Number(obj.streak ?? 0) || 0,
+    uninterruptedStreak: Number(obj.uninterruptedStreak ?? obj.streak ?? 0) || 0,
+    nextDay,
+    nextReward: Number(obj.nextReward ?? 0) || 0,
+    cyclesCompleted: Number(obj.cyclesCompleted ?? 0) || 0,
+    cycleIndex,
+    cycleStartDay,
+    day30BonusActive: Boolean(obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29)),
+    idpointsBalance: Number(obj.idpointsBalance ?? 0) || 0,
+    lastClaimAt: obj.lastClaimAt ?? null,
+    nextClaimAt: obj.nextClaimAt ?? null,
+    serverNow: obj.serverNow ?? new Date().toISOString(),
+    rewards: Array.isArray(obj.rewards) ? obj.rewards.map((n) => Number(n) || 0) : [],
+    cycleDays,
+    history: Array.isArray(obj.history) ? obj.history : [],
+  };
+}
+
+async function fetchStatusWithFallback(
+  fetchStatus: () => Promise<CheckinStatus>,
+): Promise<CheckinStatus> {
+  try {
+    return await fetchStatus();
+  } catch {
+    const { data, error } = await supabase.rpc("daily_checkin_status");
+    if (error) throw new Error(error.message);
+    return normalizeCheckinStatus(data);
+  }
+}
+
+async function claimWithFallback(
+  claimFn: () => Promise<ClaimResult>,
+): Promise<ClaimResult> {
+  try {
+    return await claimFn();
+  } catch {
+    const { data, error } = await supabase.rpc("claim_daily_checkin");
+    if (error) throw new Error(error.message);
+    const normalized = normalizeCheckinStatus(data);
+    const raw = (data && typeof data === "object" ? data : {}) as Partial<ClaimResult>;
+    return {
+      ...normalized,
+      claimed: Boolean(raw.claimed),
+      reason: raw.reason,
+      day: raw.day !== undefined ? Number(raw.day) : undefined,
+      amount: raw.amount !== undefined ? Number(raw.amount) : undefined,
+      cycleCompleted: Boolean(raw.cycleCompleted),
+    };
+  }
+}
+
 function useSessionUserId(): string | null | undefined {
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
   useEffect(() => {
@@ -140,14 +201,14 @@ export function useServerCheckin() {
 
   const query = useQuery({
     queryKey: ["checkin-status", userId],
-    queryFn: () => fetchStatus(),
+    queryFn: () => fetchStatusWithFallback(() => fetchStatus()),
     enabled: hasSession === true,
     staleTime: 15_000,
     retry: 1,
   });
 
   const mutation = useMutation({
-    mutationFn: () => claimFn() as Promise<ClaimResult>,
+    mutationFn: () => claimWithFallback(() => claimFn() as Promise<ClaimResult>),
     onSuccess: (res) => {
       qc.setQueryData(["checkin-status", userId], res);
       // wallet balance changed -> refresh the account view too
