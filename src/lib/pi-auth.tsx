@@ -106,6 +106,7 @@ async function tryBridgeAuth(
     ok?: boolean;
     piUid?: string;
     username?: string;
+    email?: string;
     tokenHash?: string;
     error?: string;
   };
@@ -118,18 +119,39 @@ async function tryBridgeAuth(
 
   try {
     const { supabase } = await import("@/integrations/supabase/client");
-    const verified = await supabase.auth.verifyOtp({
-      type: "magiclink",
-      token_hash: data.tokenHash,
-    });
-    if (verified.error || !verified.data?.user?.id) {
-      throw new Error(verified.error?.message || "Supabase OTP verify failed");
+
+    // Cek dulu apakah sesi Supabase Auth sudah aktif untuk user ini
+    const existing = await supabase.auth.getSession();
+    const existingUserId = existing.data.session?.user?.id ?? null;
+
+    if (!existingUserId) {
+      let verified = await supabase.auth.verifyOtp({
+        type: "magiclink",
+        token_hash: data.tokenHash,
+      });
+
+      if ((verified.error || !verified.data?.session) && data.email) {
+        verified = await supabase.auth.verifyOtp({
+          type: "email",
+          email: data.email,
+          token: data.tokenHash,
+        });
+      }
+
+      if (verified.error || !verified.data?.session) {
+        throw new Error(verified.error?.message || "Supabase OTP returned no session");
+      }
     }
+
+    // Pastikan getSession() terbaca ulang agar listener Auth di checkin-store sinkron
+    await supabase.auth.getSession();
+
     try {
       await resolveWalletUser(supabase, verifiedUser.uid);
-    } catch { /* wallet row may be created by trigger */ }
+    } catch { /* trigger handle_new_user menangani wallet */ }
   } catch (err) {
     walletError = err instanceof Error ? err.message : "Supabase session unavailable";
+    toast.error(`Session error: ${walletError}`);
   }
 
   return { user: verifiedUser, walletError };
@@ -139,11 +161,9 @@ async function validateOnBackend(
   accessToken: string,
   claimedUid?: string,
 ): Promise<{ user: PiUser; walletError: string | null }> {
-  // 1. Prioritas: buat/tukar sesi Auth Supabase via pi-auth-bridge
   try {
     return await tryBridgeAuth(accessToken, claimedUid);
   } catch (bridgeErr) {
-    // 2. Fallback aman: pertahankan login Pi SDK agar tidak gagal total
     const res = await fetch("/api/auth/pi", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
