@@ -1,10 +1,13 @@
+// Path: src/lib/pi-payments.ts
 /**
- * PiPayments — production client for Pi Network U2A payments (Testnet-ready).
- *
- * Wraps Pi SDK v2 `Pi.createPayment()` and coordinates with our backend
+ * PiPayments — production client for Pi Network U2A payments (Mainnet-ready).
+ * Wraps Pi SDK v2 `Pi.createPayment()` and coordinates with backend
  * endpoints under `/api/public/pi/*`.
  */
 import { getProduct, type PiProduct } from "./pi-products";
+
+export const PI_U2A_RECEIVER_WALLET =
+  "GDNZEHMRZCCU5XES2AJJKBHI34GJSMRZB3X7SCC5ZZNJ36X5KP45YRJP";
 
 type PiPaymentDTO = {
   identifier: string;
@@ -30,7 +33,21 @@ interface PiCreatePaymentSDK {
 function getPi(): PiCreatePaymentSDK | null {
   if (typeof window === "undefined") return null;
   const pi = (window as unknown as { Pi?: PiCreatePaymentSDK }).Pi;
-  return pi ?? null;
+  if (!pi || typeof pi.createPayment !== "function") return null;
+  return pi;
+}
+
+async function waitForPiSdk(timeoutMs = 3500): Promise<PiCreatePaymentSDK | null> {
+  const existing = getPi();
+  if (existing) return existing;
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 150));
+    const found = getPi();
+    if (found) return found;
+  }
+  return null;
 }
 
 export interface PiPaymentRequest {
@@ -80,6 +97,7 @@ export async function resumeIncompletePayment(payment: PiPaymentDTO): Promise<vo
     await postJson("/api/public/pi/incomplete", {
       paymentId: payment.identifier,
       txid: payment.transaction?.txid,
+      expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
     });
   } catch (err) {
     console.warn("[pi-payments] resume failed", err);
@@ -90,28 +108,55 @@ export const PiPayments = {
   isReady: isPiBrowser,
 
   async createPayment(req: PiPaymentRequest): Promise<PiPaymentResult> {
-    const pi = getPi();
+    const pi = await waitForPiSdk(3500);
     if (!pi) {
+      console.warn("[pi-payments] Pi SDK unavailable in current browser context");
       return { status: "error", message: "Pi SDK unavailable. Open in Pi Browser." };
     }
+
     const product: PiProduct | undefined = getProduct(req.productId);
-    if (!product) return { status: "error", message: "Unknown product" };
+    if (!product) {
+      return { status: "error", message: "Unknown product" };
+    }
+
+    const mergedMetadata: Record<string, unknown> = {
+      ...(product.metadata ?? {}),
+      productId: product.id,
+      userUid: req.userUid,
+      username: req.username ?? null,
+      expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
+      network: "mainnet",
+    };
 
     return new Promise<PiPaymentResult>((resolve) => {
       let currentPaymentId: string | undefined;
       let resolved = false;
-      const done = (r: PiPaymentResult) => { if (!resolved) { resolved = true; resolve(r); } };
+      const done = (r: PiPaymentResult) => {
+        if (!resolved) {
+          resolved = true;
+          resolve(r);
+        }
+      };
+
+      console.info("[pi-payments] creating U2A payment", {
+        productId: product.id,
+        amount: product.amount,
+        receiverWallet: PI_U2A_RECEIVER_WALLET,
+      });
 
       pi.createPayment(
-        { amount: product.amount, memo: product.memo, metadata: product.metadata },
+        { amount: product.amount, memo: product.memo, metadata: mergedMetadata },
         {
           onReadyForServerApproval: async (paymentId) => {
             currentPaymentId = paymentId;
+            console.info("[pi-payments] ready for server approval", { paymentId });
             try {
               await postJson("/api/public/pi/approve", {
                 paymentId,
                 productId: product.id,
                 username: req.username,
+                userUid: req.userUid,
+                expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
               });
             } catch (err) {
               done({
@@ -123,10 +168,16 @@ export const PiPayments = {
           },
           onReadyForServerCompletion: async (paymentId, txid) => {
             currentPaymentId = paymentId;
+            console.info("[pi-payments] ready for server completion", { paymentId, txid });
             try {
               const res = await postJson<{ ok: true; reward?: { idpoints: number } }>(
                 "/api/public/pi/complete",
-                { paymentId, txid },
+                {
+                  paymentId,
+                  txid,
+                  userUid: req.userUid,
+                  expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
+                },
               );
               done({ status: "completed", paymentId, txid, reward: res.reward });
             } catch (err) {
@@ -138,9 +189,11 @@ export const PiPayments = {
             }
           },
           onCancel: (paymentId) => {
+            console.info("[pi-payments] payment cancelled", { paymentId });
             done({ status: "cancelled", paymentId, message: "Payment cancelled" });
           },
           onError: (error) => {
+            console.error("[pi-payments] payment error", { paymentId: currentPaymentId, error });
             done({
               status: "error",
               paymentId: currentPaymentId,
@@ -163,8 +216,10 @@ export const PiPayments = {
         headers: await authHeader(),
       });
       const json = (await res.json()) as { ok?: boolean; balance?: { idpoints: number } };
-      return json?.balance?.idpoints ?? 0;
-    } catch { return 0; }
+      return Number(json?.balance?.idpoints ?? 0) || 0;
+    } catch {
+      return 0;
+    }
   },
 };
 
