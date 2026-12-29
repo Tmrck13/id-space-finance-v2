@@ -1,5 +1,16 @@
 -- 1. Extend role enum with moderator
-ALTER TYPE public.app_role ADD VALUE IF NOT EXISTS 'moderator';
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public' AND t.typname = 'app_role'
+  ) THEN
+    ALTER TYPE public.app_role ADD VALUE IF NOT EXISTS 'moderator';
+  END IF;
+END
+$$;
 
 -- 2. TRANSACTIONS (Pi on-chain / Pi Platform payments)
 CREATE TABLE IF NOT EXISTS public.transactions (
@@ -21,15 +32,24 @@ CREATE TABLE IF NOT EXISTS public.transactions (
 GRANT SELECT, INSERT, UPDATE ON public.transactions TO authenticated;
 GRANT ALL ON public.transactions TO service_role;
 ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own transactions read" ON public.transactions;
 CREATE POLICY "own transactions read" ON public.transactions FOR SELECT TO authenticated
   USING (user_id = auth.uid() OR public.is_admin() OR public.has_role(auth.uid(), 'merchant'));
+
+DROP POLICY IF EXISTS "own transactions insert" ON public.transactions;
 CREATE POLICY "own transactions insert" ON public.transactions FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "admins update transactions" ON public.transactions;
 CREATE POLICY "admins update transactions" ON public.transactions FOR UPDATE TO authenticated
   USING (public.is_admin()) WITH CHECK (public.is_admin());
+
 CREATE INDEX IF NOT EXISTS transactions_user_created_idx ON public.transactions (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS transactions_status_idx ON public.transactions (status);
 CREATE INDEX IF NOT EXISTS transactions_txid_idx ON public.transactions (txid);
+
+DROP TRIGGER IF EXISTS transactions_touch ON public.transactions;
 CREATE TRIGGER transactions_touch BEFORE UPDATE ON public.transactions
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
@@ -50,8 +70,12 @@ CREATE INDEX IF NOT EXISTS pi_auth_sessions_user_idx ON public.pi_auth_sessions 
 GRANT SELECT ON public.pi_auth_sessions TO authenticated;
 GRANT ALL ON public.pi_auth_sessions TO service_role;
 ALTER TABLE public.pi_auth_sessions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own pi session read" ON public.pi_auth_sessions;
 CREATE POLICY "own pi session read" ON public.pi_auth_sessions FOR SELECT TO authenticated
   USING (user_id = auth.uid() OR public.is_admin());
+
+DROP TRIGGER IF EXISTS pi_auth_sessions_touch ON public.pi_auth_sessions;
 CREATE TRIGGER pi_auth_sessions_touch BEFORE UPDATE ON public.pi_auth_sessions
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
@@ -73,10 +97,17 @@ CREATE TABLE IF NOT EXISTS public.missions (
 GRANT SELECT ON public.missions TO anon, authenticated;
 GRANT ALL ON public.missions TO service_role;
 ALTER TABLE public.missions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "missions public read" ON public.missions;
 CREATE POLICY "missions public read" ON public.missions FOR SELECT TO public USING (is_active);
+
+DROP POLICY IF EXISTS "admins manage missions" ON public.missions;
 CREATE POLICY "admins manage missions" ON public.missions FOR ALL TO authenticated
   USING (public.is_admin()) WITH CHECK (public.is_admin());
+
 CREATE INDEX IF NOT EXISTS missions_active_order_idx ON public.missions (is_active, order_number);
+
+DROP TRIGGER IF EXISTS missions_touch ON public.missions;
 CREATE TRIGGER missions_touch BEFORE UPDATE ON public.missions
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
@@ -95,13 +126,22 @@ CREATE TABLE IF NOT EXISTS public.user_missions (
 GRANT SELECT, INSERT, UPDATE ON public.user_missions TO authenticated;
 GRANT ALL ON public.user_missions TO service_role;
 ALTER TABLE public.user_missions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own user_missions read" ON public.user_missions;
 CREATE POLICY "own user_missions read" ON public.user_missions FOR SELECT TO authenticated
   USING (user_id = auth.uid() OR public.is_admin());
+
+DROP POLICY IF EXISTS "own user_missions insert" ON public.user_missions;
 CREATE POLICY "own user_missions insert" ON public.user_missions FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "own user_missions update" ON public.user_missions;
 CREATE POLICY "own user_missions update" ON public.user_missions FOR UPDATE TO authenticated
   USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+
 CREATE INDEX IF NOT EXISTS user_missions_user_idx ON public.user_missions (user_id);
+
+DROP TRIGGER IF EXISTS user_missions_touch ON public.user_missions;
 CREATE TRIGGER user_missions_touch BEFORE UPDATE ON public.user_missions
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
@@ -119,8 +159,11 @@ CREATE TABLE IF NOT EXISTS public.idpoints (
 GRANT SELECT ON public.idpoints TO authenticated;
 GRANT ALL ON public.idpoints TO service_role;
 ALTER TABLE public.idpoints ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own idpoints read" ON public.idpoints;
 CREATE POLICY "own idpoints read" ON public.idpoints FOR SELECT TO authenticated
   USING (user_id = auth.uid() OR public.is_admin());
+
 CREATE INDEX IF NOT EXISTS idpoints_user_created_idx ON public.idpoints (user_id, created_at DESC);
 
 -- 6. DAILY CHECK-IN
@@ -138,10 +181,15 @@ CREATE TABLE IF NOT EXISTS public.daily_checkin (
 GRANT SELECT, INSERT ON public.daily_checkin TO authenticated;
 GRANT ALL ON public.daily_checkin TO service_role;
 ALTER TABLE public.daily_checkin ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own checkin read" ON public.daily_checkin;
 CREATE POLICY "own checkin read" ON public.daily_checkin FOR SELECT TO authenticated
   USING (user_id = auth.uid() OR public.is_admin());
+
+DROP POLICY IF EXISTS "own checkin insert" ON public.daily_checkin;
 CREATE POLICY "own checkin insert" ON public.daily_checkin FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid());
+
 CREATE INDEX IF NOT EXISTS daily_checkin_user_date_idx ON public.daily_checkin (user_id, checkin_date DESC);
 
 -- 7. PORTFOLIO
@@ -158,10 +206,15 @@ CREATE TABLE IF NOT EXISTS public.portfolio (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.portfolio TO authenticated;
 GRANT ALL ON public.portfolio TO service_role;
 ALTER TABLE public.portfolio ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "own portfolio all" ON public.portfolio;
 CREATE POLICY "own portfolio all" ON public.portfolio FOR ALL TO authenticated
   USING (user_id = auth.uid() OR public.is_admin())
   WITH CHECK (user_id = auth.uid() OR public.is_admin());
+
 CREATE INDEX IF NOT EXISTS portfolio_user_idx ON public.portfolio (user_id);
+
+DROP TRIGGER IF EXISTS portfolio_touch ON public.portfolio;
 CREATE TRIGGER portfolio_touch BEFORE UPDATE ON public.portfolio
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
@@ -178,10 +231,17 @@ CREATE TABLE IF NOT EXISTS public.settings (
 GRANT SELECT ON public.settings TO anon, authenticated;
 GRANT ALL ON public.settings TO service_role;
 ALTER TABLE public.settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "public settings read" ON public.settings;
 CREATE POLICY "public settings read" ON public.settings FOR SELECT TO public USING (is_public);
+
+DROP POLICY IF EXISTS "admins manage settings" ON public.settings;
 CREATE POLICY "admins manage settings" ON public.settings FOR ALL TO authenticated
   USING (public.is_admin()) WITH CHECK (public.is_admin());
+
 CREATE INDEX IF NOT EXISTS settings_key_idx ON public.settings (key);
+
+DROP TRIGGER IF EXISTS settings_touch ON public.settings;
 CREATE TRIGGER settings_touch BEFORE UPDATE ON public.settings
   FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
