@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import type { PiAdsApi } from "./piAds";
 import { adoptPiWalletSession, resolveWalletUser } from "./pi-wallet-session";
 
-/* Minimal Pi SDK typing — the SDK is loaded from Pi Browser at runtime. */
 type PiAuthResult = {
   accessToken: string;
   user: { uid: string; username: string };
@@ -41,6 +40,8 @@ type PiAuthCtx = {
 
 const STORAGE_KEY = "idspace.pi.session";
 const SDK_URL = "https://sdk.minepi.com/pi-sdk.js";
+const BRIDGE_URL =
+  "https://qpkxhwijzevijjcbukfj.supabase.co/functions/v1/pi-auth-bridge";
 
 type PiConfig = { sandbox: boolean; version: string };
 let cachedConfig: PiConfig | null = null;
@@ -55,7 +56,7 @@ async function loadConfig(): Promise<PiConfig> {
       return cachedConfig;
     }
   } catch { /* ignore */ }
-  cachedConfig = { sandbox: true, version: "2.0" };
+  cachedConfig = { sandbox: false, version: "2.0" };
   return cachedConfig;
 }
 
@@ -92,39 +93,97 @@ function readStored(): Persisted | null {
   } catch { return null; }
 }
 
-async function validateOnBackend(accessToken: string): Promise<{ user: PiUser; walletError: string | null }> {
-  const res = await fetch("/api/auth/pi", {
+async function tryBridgeAuth(
+  accessToken: string,
+  claimedUid?: string,
+): Promise<{ user: PiUser; walletError: string | null }> {
+  const res = await fetch(BRIDGE_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ accessToken }),
+    body: JSON.stringify({ accessToken, piUid: claimedUid }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
-    user?: PiUser;
-    roles?: string[];
-    session?: { access_token: string; refresh_token: string } | null;
+    piUid?: string;
+    username?: string;
+    tokenHash?: string;
     error?: string;
   };
-  if (!res.ok || !data.ok || !data.user) {
-    throw new Error(data.error || `Backend validation failed (${res.status})`);
+  if (!res.ok || !data.ok || !data.piUid || !data.tokenHash) {
+    throw new Error(data.error || `Bridge failed (${res.status})`);
   }
-  // Pi login can succeed independently; wallet access requires a verified Auth UUID.
+
+  const verifiedUser: PiUser = { uid: data.piUid, username: data.username || "" };
   let walletError: string | null = null;
+
   try {
     const { supabase } = await import("@/integrations/supabase/client");
-    try {
-      // Preserve an existing matching session, including an email-free Pi login.
-      await resolveWalletUser(supabase, data.user.uid);
-    } catch (existingSessionError) {
-      if (!data.session?.access_token || !data.session.refresh_token) throw existingSessionError;
-      await adoptPiWalletSession(supabase, import.meta.env["VITE_SUPABASE_URL"] ?? "", data.user.uid, data.session);
+    const verified = await supabase.auth.verifyOtp({
+      type: "magiclink",
+      token_hash: data.tokenHash,
+    });
+    if (verified.error || !verified.data?.user?.id) {
+      throw new Error(verified.error?.message || "Supabase OTP verify failed");
     }
-  } catch (error) {
-    walletError = error instanceof Error ? error.message : "Pi wallet session unavailable";
+    try {
+      await resolveWalletUser(supabase, verifiedUser.uid);
+    } catch { /* wallet row may be created by trigger */ }
+  } catch (err) {
+    walletError = err instanceof Error ? err.message : "Supabase session unavailable";
   }
-  return { user: data.user, walletError };
+
+  return { user: verifiedUser, walletError };
 }
 
+async function validateOnBackend(
+  accessToken: string,
+  claimedUid?: string,
+): Promise<{ user: PiUser; walletError: string | null }> {
+  // 1. Prioritas: buat/tukar sesi Auth Supabase via pi-auth-bridge
+  try {
+    return await tryBridgeAuth(accessToken, claimedUid);
+  } catch (bridgeErr) {
+    // 2. Fallback aman: pertahankan login Pi SDK agar tidak gagal total
+    const res = await fetch("/api/auth/pi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessToken }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      user?: PiUser;
+      session?: { access_token: string; refresh_token: string } | null;
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !data.user) {
+      throw bridgeErr;
+    }
+    let walletError: string | null =
+      bridgeErr instanceof Error ? bridgeErr.message : "Bridge unavailable";
+    try {
+      const { supabase } = await import("@/integrations/supabase/client");
+      try {
+        await resolveWalletUser(supabase, data.user.uid);
+        walletError = null;
+      } catch (existingSessionError) {
+        if (data.session?.access_token && data.session.refresh_token) {
+          await adoptPiWalletSession(
+            supabase,
+            import.meta.env["VITE_SUPABASE_URL"] ?? "",
+            data.user.uid,
+            data.session,
+          );
+          walletError = null;
+        } else {
+          throw existingSessionError;
+        }
+      }
+    } catch (err) {
+      walletError = err instanceof Error ? err.message : walletError;
+    }
+    return { user: data.user, walletError };
+  }
+}
 
 export function PiAuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<PiSessionStatus>("idle");
@@ -144,15 +203,12 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
   const doAuthenticate = useCallback(async (sdk: PiSDK) => {
     setStatus("authenticating"); setError(null);
     try {
-    // Incomplete payments are resumed only after the signed-in session is
-    // adopted, so the backend can verify the payment belongs to this user.
-    let pendingPayment: unknown = null;
-    const result = await sdk.authenticate(["username", "payments"], (payment) => {
-      pendingPayment = payment;
-    });
+      let pendingPayment: unknown = null;
+      const result = await sdk.authenticate(["username", "payments"], (payment) => {
+        pendingPayment = payment;
+      });
       if (!result?.accessToken) throw new Error("Authentication cancelled");
-      const validation = await validateOnBackend(result.accessToken);
-      const validated = validation.user;
+      const validation = await validateOnBackend(result.accessToken, result.user?.uid);
       setWalletError(validation.walletError);
       if (pendingPayment && !validation.walletError) {
         const p = pendingPayment as { identifier?: string; transaction?: { txid: string } | null };
@@ -163,13 +219,13 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
         }
       }
       const persisted: Persisted = {
-        user: validated, accessToken: result.accessToken,
+        user: validation.user, accessToken: result.accessToken,
         validatedAt: new Date().toISOString(),
       };
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted)); } catch { /* ignore */ }
-      setUser(validated); setAccessToken(result.accessToken);
+      setUser(validation.user); setAccessToken(result.accessToken);
       setStatus("authenticated");
-      toast.success(`Welcome, @${validated.username}`);
+      toast.success(`Welcome, @${validation.user.username}`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Authentication failed";
       const friendly =
@@ -217,8 +273,6 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
     toast("Signed out");
   }, [clearSession]);
 
-
-  // Bootstrap: restore session and auto-authenticate on load.
   useEffect(() => {
     if (autoRan.current) return;
     autoRan.current = true;
@@ -229,7 +283,7 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
       const stored = readStored();
       if (stored) {
         try {
-          const validation = await validateOnBackend(stored.accessToken);
+          const validation = await validateOnBackend(stored.accessToken, stored.user.uid);
           if (cancelled) return;
           setUser(validation.user); setWalletError(validation.walletError); setAccessToken(stored.accessToken);
           setStatus("authenticated");
