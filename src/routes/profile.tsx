@@ -206,6 +206,7 @@ function ProfilePage() {
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount() as ReturnType<typeof useAccount> & {
     bio?: string;
+    avatar?: string;
     avatarUrl?: string;
     registeredAt?: string;
     walletAddress?: string;
@@ -252,6 +253,7 @@ function ProfilePage() {
 
   const reputationReady = account.signedIn && !account.loading && !account.error;
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
+  const accountAvatar = account.avatar ?? account.avatarUrl ?? defaultAvatar;
 
   const user: UserProfileView = account.signedIn
     ? {
@@ -265,7 +267,7 @@ function ProfilePage() {
         membership: REPUTATION_TIERS[progression.current]!.name,
         level: progression.current + 1,
         piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
-        avatarUrl: overrides.avatarUrl ?? account.avatarUrl ?? defaultAvatar,
+        avatarUrl: overrides.avatarUrl ?? accountAvatar,
       }
     : {
         ...DEMO_USER,
@@ -325,7 +327,7 @@ function ProfilePage() {
 
       const { error: profileError } = await supabase
         .from("profiles")
-        .update({ avatar_url: finalUrl, updated_at: new Date().toISOString() })
+        .update({ avatar: finalUrl, updated_at: new Date().toISOString() })
         .eq("id", authUid);
 
       if (profileError) throw profileError;
@@ -363,15 +365,17 @@ function ProfilePage() {
         const { error } = await supabase
           .from("profiles")
           .update({
-            display_name: cleanName,
             username: cleanUsername || null,
-            bio: cleanBio,
             updated_at: new Date().toISOString(),
           })
           .eq("id", authUid);
         if (error) throw error;
         await account.refresh?.();
-        setOverrides(EMPTY_OVERRIDES);
+        setOverrides({
+          ...EMPTY_OVERRIDES,
+          name: cleanName,
+          bio: cleanBio,
+        });
       } else {
         const nextGuest = {
           name: cleanName,
