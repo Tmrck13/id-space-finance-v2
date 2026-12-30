@@ -41,7 +41,6 @@ export const getMyAccount = createServerFn({ method: "GET" })
       roles: (roles.data ?? []).map((r) => r.role),
       ledger: ledgerRes?.data ?? [],
     };
-
   });
 
 export const updateMyProfile = createServerFn({ method: "POST" })
@@ -180,7 +179,6 @@ export const adminPostLedgerEntry = createServerFn({ method: "POST" })
       _amount: data.amount,
       _description: data.description,
       _status: data.status,
-
     });
     if (error) throw new Error(error.message);
 
@@ -314,12 +312,14 @@ export const adminGetBackendConfig = createServerFn({ method: "GET" })
         .limit(15),
     ]);
 
+    const isSandbox = String(process.env["PI_SANDBOX"] ?? "false").toLowerCase() === "true";
+
     return {
       secrets,
       runs: runs.data ?? [],
       openPayments: openPayments.count ?? 0,
       events: recentEvents.data ?? [],
-      network: String(process.env["PI_SANDBOX"] ?? "true").toLowerCase() === "true" ? "testnet" : "mainnet",
+      network: isSandbox ? "testnet" : "mainnet",
     };
   });
 
