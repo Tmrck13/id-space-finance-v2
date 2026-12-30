@@ -50,6 +50,7 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_BUCKET = "avatars";
 const IDP_PER_IDR = 9;
 
+const PROFILE_CACHE_PREFIX = "idspace_mainnet_profile_v1:";
 const GUEST_PROFILE_KEY = "idspace_mainnet_guest_profile_v1";
 const REGISTERED_CACHE_PREFIX = "idspace_registered_at_v1:";
 
@@ -115,10 +116,11 @@ const EMPTY_OVERRIDES: ProfileOverrides = {
   avatarUrl: null,
 };
 
-function readGuestProfile(): Partial<Pick<ProfileOverrides, "name" | "username" | "bio">> {
+function readProfileCache(key: string): Partial<Pick<ProfileOverrides, "name" | "username" | "bio">> {
   if (typeof window === "undefined") return {};
   try {
-    const rawProfile = window.localStorage.getItem(GUEST_PROFILE_KEY);
+    const storageKey = key && key !== "guest" ? `${PROFILE_CACHE_PREFIX}${key}` : GUEST_PROFILE_KEY;
+    const rawProfile = window.localStorage.getItem(storageKey);
     if (!rawProfile) return {};
     return JSON.parse(rawProfile) as Partial<Pick<ProfileOverrides, "name" | "username" | "bio">>;
   } catch {
@@ -126,29 +128,36 @@ function readGuestProfile(): Partial<Pick<ProfileOverrides, "name" | "username" 
   }
 }
 
-function readGuestOverrides(): ProfileOverrides {
-  const parsed = readGuestProfile();
+function readOverridesForKey(key: string): ProfileOverrides {
+  const parsed = readProfileCache(key);
   return {
-    name: typeof parsed.name === "string" ? parsed.name : null,
-    username: typeof parsed.username === "string" ? parsed.username : null,
-    bio: typeof parsed.bio === "string" ? parsed.bio : null,
+    name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : null,
+    username: typeof parsed.username === "string" && parsed.username.trim() ? parsed.username.trim() : null,
+    bio: typeof parsed.bio === "string" && parsed.bio.trim() ? parsed.bio.trim() : null,
     avatarUrl: null,
   };
 }
 
-function writeGuestProfile(payload: { name: string; username: string; bio: string }): void {
+function writeProfileCache(
+  key: string,
+  payload: { name: string; username: string; bio: string }
+): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(payload));
+    const storageKey = key && key !== "guest" ? `${PROFILE_CACHE_PREFIX}${key}` : GUEST_PROFILE_KEY;
+    window.localStorage.setItem(storageKey, JSON.stringify(payload));
   } catch {
     // Abaikan jika kuota localStorage penuh
   }
 }
 
-function clearGuestStorage(): void {
+function clearGuestStorage(key?: string): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(GUEST_PROFILE_KEY);
+    if (key && key !== "guest") {
+      window.localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${key}`);
+    }
   } catch {
     // Abaikan error storage
   }
@@ -237,16 +246,18 @@ function ProfilePage() {
     signOut?: () => Promise<void> | void;
   };
 
+  const piAuthed = piStatus === "authenticated" && Boolean(piUser?.uid);
+  const identityKey =
+    account.memberCode ||
+    account.memberId ||
+    (piUser?.uid ? `IDPI_${piUser.uid.replace(/-/g, "").slice(0, 8).toUpperCase()}` : "guest");
+  const activeSessionKey = account.signedIn || piAuthed ? `${identityKey}` : "guest";
+
   const [section, setSection] = useState<Section>("overview");
-  const [overrides, setOverrides] = useState<ProfileOverrides>(() =>
-    account.signedIn ? EMPTY_OVERRIDES : readGuestOverrides()
-  );
+  const [overrides, setOverrides] = useState<ProfileOverrides>(() => readOverridesForKey(activeSessionKey));
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const piAuthed = piStatus === "authenticated" && Boolean(piUser?.uid);
-  const identityKey = account.memberCode || account.memberId || piUser?.uid || "guest";
-  const activeSessionKey = account.signedIn || piAuthed ? `${identityKey}` : "guest";
   const prevSessionKeyRef = useRef<string>(activeSessionKey);
   const prevAvatarOverrideRef = useRef<string | null>(null);
 
@@ -269,10 +280,10 @@ function ProfilePage() {
   useEffect(() => {
     if (prevSessionKeyRef.current !== activeSessionKey) {
       prevSessionKeyRef.current = activeSessionKey;
-      setOverrides(account.signedIn || piAuthed ? EMPTY_OVERRIDES : readGuestOverrides());
+      setOverrides(readOverridesForKey(activeSessionKey));
       setSection("overview");
     }
-  }, [activeSessionKey, account.signedIn, piAuthed]);
+  }, [activeSessionKey]);
 
   const displayAvatar = useDisplayAvatar(overrides.avatarUrl);
   const reputationReady = account.signedIn && !account.loading && !account.error;
@@ -284,7 +295,7 @@ function ProfilePage() {
       : account.memberId && account.memberId !== "—"
         ? account.memberId
         : piUser?.uid
-          ? `PI-${piUser.uid.slice(0, 8).toUpperCase()}`
+          ? `IDPI_${piUser.uid.replace(/-/g, "").slice(0, 8).toUpperCase()}`
           : "—";
   const registeredDate = resolveFirstRegisteredAt(
     identityKey,
@@ -383,10 +394,16 @@ function ProfilePage() {
 
       const { error: profileError } = await supabase
         .from("profiles")
-        .update({ avatar: finalUrl, updated_at: new Date().toISOString() })
+        .update({ avatar: finalUrl, avatar_url: finalUrl, updated_at: new Date().toISOString() })
         .eq("id", authUid);
 
-      if (profileError) throw profileError;
+      if (profileError) {
+        const { error: fallbackAvatarError } = await supabase
+          .from("profiles")
+          .update({ avatar: finalUrl, updated_at: new Date().toISOString() })
+          .eq("id", authUid);
+        if (fallbackAvatarError) throw fallbackAvatarError;
+      }
 
       writeGuestAvatarAndNotify(finalUrl);
       setOverrides((prev) => ({ ...prev, avatarUrl: finalUrl }));
@@ -405,7 +422,11 @@ function ProfilePage() {
     const cleanName = payload.name.trim() || (piAuthed ? piUsernameFormatted : DEMO_USER.name);
     const cleanUsername = payload.username.replace(/^@+/, "").trim();
     const cleanBio = payload.bio.trim();
-    const formattedUsername = cleanUsername ? `@${cleanUsername}` : piAuthed ? piUsernameFormatted : "—";
+    const formattedUsername = cleanUsername
+      ? `@${cleanUsername}`
+      : piAuthed
+        ? piUsernameFormatted
+        : "—";
 
     const previousOverrides = overrides;
 
@@ -419,19 +440,16 @@ function ProfilePage() {
       const authUid = authError ? null : authData.user?.id;
 
       if (authUid) {
-        const updatePayload: Record<string, unknown> = {
-          username: cleanUsername || null,
-          updated_at: new Date().toISOString(),
-        };
-        if (cleanName) updatePayload.full_name = cleanName;
-
         const { error } = await supabase
           .from("profiles")
-          .update(updatePayload)
+          .update({
+            full_name: cleanName,
+            username: cleanUsername || null,
+            updated_at: new Date().toISOString(),
+          })
           .eq("id", authUid);
 
         if (error) {
-          // Fallback jika kolom full_name belum ada di cache schema
           const { error: fallbackError } = await supabase
             .from("profiles")
             .update({
@@ -443,23 +461,20 @@ function ProfilePage() {
         }
 
         await account.refresh?.();
-        setOverrides((prev) => ({
-          ...prev,
-          name: cleanName,
-          username: formattedUsername,
-          bio: cleanBio,
-        }));
-      } else {
-        const nextGuest = {
-          name: cleanName,
-          username: formattedUsername,
-          bio: cleanBio,
-        };
-        writeGuestProfile(nextGuest);
-        setOverrides((prev) => ({ ...prev, ...nextGuest }));
       }
 
-      toast.success(`${t("common.success")} — Profile updated`);
+      const nextCached = {
+        name: cleanName,
+        username: formattedUsername,
+        bio: cleanBio,
+      };
+      writeProfileCache(activeSessionKey, nextCached);
+      setOverrides((prev) => ({
+        ...prev,
+        ...nextCached,
+      }));
+
+      toast.success("Update profil berhasil disimpan");
       setSection("overview");
     } catch (err) {
       setOverrides(previousOverrides);
@@ -473,7 +488,7 @@ function ProfilePage() {
     try {
       await piSignOut?.();
       await supabase.auth.signOut();
-      clearGuestStorage();
+      clearGuestStorage(activeSessionKey);
       setOverrides(EMPTY_OVERRIDES);
       setSection("overview");
       toast.success("Signed out.");
