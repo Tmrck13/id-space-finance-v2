@@ -25,7 +25,7 @@ $$;
 CREATE POLICY "own roles readable" ON public.user_roles FOR SELECT TO authenticated USING (user_id = auth.uid() OR public.is_admin());
 CREATE POLICY "admins manage roles" ON public.user_roles FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- ============ MEMBERSHIP ============
+-- ============ MEMBERSHIP (Explorer - Legend) ============
 CREATE TABLE public.membership (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   level text NOT NULL UNIQUE,
@@ -43,22 +43,24 @@ CREATE POLICY "membership public read" ON public.membership FOR SELECT USING (tr
 CREATE POLICY "admins manage membership" ON public.membership FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 INSERT INTO public.membership (level, badge, benefits, profile_frame, profile_background, order_number) VALUES
-  ('Bronze','bronze','["Daily check-in","Basic wallet"]','frame-bronze','bg-emerald-dark',1),
-  ('Silver','silver','["Daily check-in","1% cashback"]','frame-silver','bg-emerald-dark',2),
-  ('Gold','gold','["2% cashback","Priority support"]','frame-gold','bg-emerald-gold',3),
-  ('Platinum','platinum','["3% cashback","Merchant tools"]','frame-platinum','bg-emerald-gold',4),
-  ('Diamond','diamond','["4% cashback","Early features"]','frame-diamond','bg-space-gold',5),
-  ('VIP','vip','["5% cashback","VIP events"]','frame-vip','bg-space-gold',6),
-  ('Administrator','admin','["Full access"]','frame-admin','bg-space-gold',7);
+  ('Explorer','explorer','["Unlocked by default","1 star active","Daily check-in"]','frame-explorer','bg-emerald-dark',1),
+  ('Pioneer','pioneer','["Locked - evaluation required","10 products","+9% bonus IDPoints"]','frame-pioneer','bg-emerald-dark',2),
+  ('Builder','builder','["Locked - evaluation required","50 products","+15% bonus IDPoints"]','frame-builder','bg-emerald-gold',3),
+  ('Visionary','visionary','["Locked - evaluation required","150 products","+25% bonus IDPoints"]','frame-visionary','bg-space-gold',4),
+  ('Legend','legend','["Locked - evaluation required","Unlimited products","VIP support"]','frame-legend','bg-space-gold',5);
 
 -- ============ PROFILES ============
 CREATE TABLE public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   pi_uid text UNIQUE,
+  member_code text UNIQUE CHECK (member_code IS NULL OR member_code ~ '^IDPI_[A-Z0-9]{1,9}$'),
   username text UNIQUE,
+  full_name text,
+  pi_username text,
   email text,
-  membership_level text NOT NULL DEFAULT 'Bronze' REFERENCES public.membership(level) ON UPDATE CASCADE,
+  membership_level text NOT NULL DEFAULT 'Explorer' REFERENCES public.membership(level) ON UPDATE CASCADE,
   avatar text,
+  avatar_url text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -69,12 +71,14 @@ CREATE POLICY "own profile read" ON public.profiles FOR SELECT TO authenticated 
 CREATE POLICY "own profile insert" ON public.profiles FOR INSERT TO authenticated WITH CHECK (id = auth.uid());
 CREATE POLICY "own profile update" ON public.profiles FOR UPDATE TO authenticated USING (id = auth.uid() OR public.is_admin()) WITH CHECK (id = auth.uid() OR public.is_admin());
 
--- ============ WALLETS (UNIFIED) ============
+-- ============ WALLETS (UNIFIED + 2 IDPoints Buckets) ============
 CREATE TABLE public.wallets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
   pi_balance numeric(20,6) NOT NULL DEFAULT 0 CHECK (pi_balance >= 0),
   idpoints_balance numeric(20,6) NOT NULL DEFAULT 0 CHECK (idpoints_balance >= 0),
+  reward_idpoints numeric(20,6) NOT NULL DEFAULT 0 CHECK (reward_idpoints >= 0),
+  deposit_idpoints numeric(20,6) NOT NULL DEFAULT 0 CHECK (deposit_idpoints >= 0),
   cashback_balance numeric(20,6) NOT NULL DEFAULT 0 CHECK (cashback_balance >= 0),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -90,6 +94,7 @@ CREATE TABLE public.ledger (
   wallet_id uuid NOT NULL REFERENCES public.wallets(id) ON DELETE CASCADE,
   transaction_type text NOT NULL,
   currency text NOT NULL DEFAULT 'idpoints' CHECK (currency IN ('pi','idpoints','cashback')),
+  bucket text NOT NULL DEFAULT 'reward' CHECK (bucket IN ('reward','deposit')),
   amount numeric(20,6) NOT NULL,
   description text,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','success','cancelled','failed')),
@@ -109,9 +114,19 @@ CREATE POLICY "own ledger read" ON public.ledger FOR SELECT TO authenticated USI
 CREATE OR REPLACE FUNCTION public.guard_wallet_balance()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
-  IF (NEW.pi_balance, NEW.idpoints_balance, NEW.cashback_balance)
-     IS DISTINCT FROM (OLD.pi_balance, OLD.idpoints_balance, OLD.cashback_balance)
-     AND coalesce(current_setting('idpi.ledger_posting', true), 'off') <> 'on' THEN
+  IF (
+    NEW.pi_balance,
+    NEW.idpoints_balance,
+    NEW.reward_idpoints,
+    NEW.deposit_idpoints,
+    NEW.cashback_balance
+  ) IS DISTINCT FROM (
+    OLD.pi_balance,
+    OLD.idpoints_balance,
+    OLD.reward_idpoints,
+    OLD.deposit_idpoints,
+    OLD.cashback_balance
+  ) AND coalesce(current_setting('idpi.ledger_posting', true), 'off') <> 'on' THEN
     RAISE EXCEPTION 'Wallet balances can only change via public.post_ledger_entry()';
   END IF;
   NEW.updated_at = now();
@@ -129,19 +144,23 @@ CREATE OR REPLACE FUNCTION public.post_ledger_entry(
   _amount numeric,
   _description text DEFAULT NULL,
   _status text DEFAULT 'success',
-  _reference text DEFAULT NULL
+  _reference text DEFAULT NULL,
+  _bucket text DEFAULT 'reward'
 ) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   _wallet_id uuid;
   _ledger_id uuid;
+  _bucket text;
 BEGIN
+  _bucket := CASE WHEN _bucket IN ('reward', 'deposit') THEN _bucket ELSE 'reward' END;
+
   SELECT id INTO _wallet_id FROM public.wallets WHERE user_id = _user_id FOR UPDATE;
   IF _wallet_id IS NULL THEN
     INSERT INTO public.wallets (user_id) VALUES (_user_id) RETURNING id INTO _wallet_id;
   END IF;
 
-  INSERT INTO public.ledger (wallet_id, transaction_type, currency, amount, description, status, reference)
-  VALUES (_wallet_id, _transaction_type, _currency, _amount, _description, _status, _reference)
+  INSERT INTO public.ledger (wallet_id, transaction_type, currency, bucket, amount, description, status, reference)
+  VALUES (_wallet_id, _transaction_type, _currency, _bucket, _amount, _description, _status, _reference)
   RETURNING id INTO _ledger_id;
 
   IF _status = 'success' THEN
@@ -149,6 +168,8 @@ BEGIN
     UPDATE public.wallets SET
       pi_balance = pi_balance + CASE WHEN _currency = 'pi' THEN _amount ELSE 0 END,
       idpoints_balance = idpoints_balance + CASE WHEN _currency = 'idpoints' THEN _amount ELSE 0 END,
+      reward_idpoints = reward_idpoints + CASE WHEN _currency = 'idpoints' AND _bucket = 'reward' THEN _amount ELSE 0 END,
+      deposit_idpoints = deposit_idpoints + CASE WHEN _currency = 'idpoints' AND _bucket = 'deposit' THEN _amount ELSE 0 END,
       cashback_balance = cashback_balance + CASE WHEN _currency = 'cashback' THEN _amount ELSE 0 END
     WHERE id = _wallet_id;
     PERFORM set_config('idpi.ledger_posting', 'off', true);
@@ -157,8 +178,8 @@ BEGIN
   RETURN _ledger_id;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.post_ledger_entry(uuid, text, text, numeric, text, text, text) FROM public, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.post_ledger_entry(uuid, text, text, numeric, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.post_ledger_entry(uuid, text, text, numeric, text, text, text, text) FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.post_ledger_entry(uuid, text, text, numeric, text, text, text, text) TO service_role;
 
 -- Settle a pending ledger entry (deposit confirmation, withdraw approval).
 CREATE OR REPLACE FUNCTION public.settle_ledger_entry(_ledger_id uuid, _status text)
@@ -168,6 +189,7 @@ BEGIN
   SELECT * INTO r FROM public.ledger WHERE id = _ledger_id FOR UPDATE;
   IF r.id IS NULL THEN RAISE EXCEPTION 'Ledger entry not found'; END IF;
   IF r.status <> 'pending' THEN RAISE EXCEPTION 'Ledger entry already settled'; END IF;
+  IF _status NOT IN ('success', 'cancelled', 'failed') THEN RAISE EXCEPTION 'Invalid settle status'; END IF;
 
   UPDATE public.ledger SET status = _status, updated_at = now() WHERE id = _ledger_id;
 
@@ -176,6 +198,8 @@ BEGIN
     UPDATE public.wallets SET
       pi_balance = pi_balance + CASE WHEN r.currency = 'pi' THEN r.amount ELSE 0 END,
       idpoints_balance = idpoints_balance + CASE WHEN r.currency = 'idpoints' THEN r.amount ELSE 0 END,
+      reward_idpoints = reward_idpoints + CASE WHEN r.currency = 'idpoints' AND r.bucket = 'reward' THEN r.amount ELSE 0 END,
+      deposit_idpoints = deposit_idpoints + CASE WHEN r.currency = 'idpoints' AND r.bucket = 'deposit' THEN r.amount ELSE 0 END,
       cashback_balance = cashback_balance + CASE WHEN r.currency = 'cashback' THEN r.amount ELSE 0 END
     WHERE id = r.wallet_id;
     PERFORM set_config('idpi.ledger_posting', 'off', true);
@@ -275,21 +299,50 @@ CREATE POLICY "admins read logs" ON public.admin_logs FOR SELECT TO authenticate
 -- ============ SIGNUP BOOTSTRAP ============
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_pi_uid text;
+  v_member_code text;
+  v_username text;
+  v_full_name text;
 BEGIN
-  INSERT INTO public.profiles (id, email, username, avatar, pi_uid)
+  v_pi_uid := coalesce(nullif(trim(NEW.raw_user_meta_data->>'pi_uid'), ''), gen_random_uuid()::text);
+  v_member_code := 'IDPI_' || upper(left(replace(v_pi_uid, '-', ''), 8));
+  v_username := coalesce(
+    nullif(trim(NEW.raw_user_meta_data->>'username'), ''),
+    split_part(coalesce(NEW.email, 'member'), '@', 1) || '_' || substr(NEW.id::text, 1, 6)
+  );
+  v_full_name := coalesce(
+    nullif(trim(NEW.raw_user_meta_data->>'full_name'), ''),
+    v_username
+  );
+
+  INSERT INTO public.profiles (
+    id, email, username, full_name, pi_username, member_code, avatar, avatar_url, pi_uid, membership_level
+  )
   VALUES (
     NEW.id,
     NEW.email,
-    coalesce(NEW.raw_user_meta_data->>'username', split_part(coalesce(NEW.email,'member'), '@', 1) || '_' || substr(NEW.id::text, 1, 6)),
+    v_username,
+    v_full_name,
+    nullif(trim(NEW.raw_user_meta_data->>'pi_username'), ''),
+    v_member_code,
     NEW.raw_user_meta_data->>'avatar_url',
-    NEW.raw_user_meta_data->>'pi_uid'
+    NEW.raw_user_meta_data->>'avatar_url',
+    v_pi_uid,
+    'Explorer'
   )
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO public.wallets (user_id) VALUES (NEW.id) ON CONFLICT (user_id) DO NOTHING;
 
   INSERT INTO public.user_roles (user_id, role)
-  VALUES (NEW.id, CASE WHEN NEW.raw_user_meta_data->>'account_type' = 'merchant' THEN 'merchant'::public.app_role ELSE 'user'::public.app_role END)
+  VALUES (
+    NEW.id,
+    CASE WHEN NEW.raw_user_meta_data->>'account_type' = 'merchant'
+      THEN 'merchant'::public.app_role
+      ELSE 'user'::public.app_role
+    END
+  )
   ON CONFLICT (user_id, role) DO NOTHING;
 
   RETURN NEW;
@@ -300,7 +353,7 @@ CREATE TRIGGER on_auth_user_created
 AFTER INSERT ON auth.users
 FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- updated_at helper for profiles
+-- updated_at helper
 CREATE OR REPLACE FUNCTION public.touch_updated_at()
 RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN NEW.updated_at = now(); RETURN NEW; END;
