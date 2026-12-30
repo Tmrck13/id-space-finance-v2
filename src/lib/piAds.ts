@@ -132,7 +132,7 @@ export async function showRewardedAdWithGate(
 
     if (result.result === "AD_CLOSED") {
       logPiAd("closed", result);
-      return { allowed: true, outcome: "closed", adId: result.adId };
+      return { allowed: true, outcome: "closed", ...("adId" in result ? { adId: result.adId } : {}) };
     }
 
     if (

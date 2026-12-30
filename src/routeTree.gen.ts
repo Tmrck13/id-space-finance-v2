@@ -37,7 +37,6 @@ import { Route as ApiPublicRatesRouteImport } from './routes/api/public/rates'
 import { Route as ApiPublicRewardsConfigRouteImport } from './routes/api/public/rewards-config'
 import { Route as ApiPublicPiApproveRouteImport } from './routes/api/public/pi/approve'
 import { Route as ApiPublicPiCompleteRouteImport } from './routes/api/public/pi/complete'
-import { Route as ApiPublicPiIncompleteRouteImport } from './routes/api/public/pi/incomplete'
 import { Route as ApiPublicPiReconcileRouteImport } from './routes/api/public/pi/reconcile'
 import { Route as ApiPublicPiRewardsRouteImport } from './routes/api/public/pi/rewards'
 import { Route as ApiPublicPiStatusRouteImport } from './routes/api/public/pi/status'
@@ -185,11 +184,6 @@ const ApiPublicPiCompleteRoute = ApiPublicPiCompleteRouteImport.update({
   path: '/api/public/pi/complete',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiPublicPiIncompleteRoute = ApiPublicPiIncompleteRouteImport.update({
-  id: '/api/public/pi/incomplete',
-  path: '/api/public/pi/incomplete',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiPublicPiReconcileRoute = ApiPublicPiReconcileRouteImport.update({
   id: '/api/public/pi/reconcile',
   path: '/api/public/pi/reconcile',
@@ -234,7 +228,6 @@ export interface FileRoutesByFullPath {
   '/api/public/rewards-config': typeof ApiPublicRewardsConfigRoute
   '/api/public/pi/approve': typeof ApiPublicPiApproveRoute
   '/api/public/pi/complete': typeof ApiPublicPiCompleteRoute
-  '/api/public/pi/incomplete': typeof ApiPublicPiIncompleteRoute
   '/api/public/pi/reconcile': typeof ApiPublicPiReconcileRoute
   '/api/public/pi/rewards': typeof ApiPublicPiRewardsRoute
   '/api/public/pi/status': typeof ApiPublicPiStatusRoute
@@ -267,7 +260,6 @@ export interface FileRoutesByTo {
   '/api/public/rewards-config': typeof ApiPublicRewardsConfigRoute
   '/api/public/pi/approve': typeof ApiPublicPiApproveRoute
   '/api/public/pi/complete': typeof ApiPublicPiCompleteRoute
-  '/api/public/pi/incomplete': typeof ApiPublicPiIncompleteRoute
   '/api/public/pi/reconcile': typeof ApiPublicPiReconcileRoute
   '/api/public/pi/rewards': typeof ApiPublicPiRewardsRoute
   '/api/public/pi/status': typeof ApiPublicPiStatusRoute
@@ -302,7 +294,6 @@ export interface FileRoutesById {
   '/api/public/rewards-config': typeof ApiPublicRewardsConfigRoute
   '/api/public/pi/approve': typeof ApiPublicPiApproveRoute
   '/api/public/pi/complete': typeof ApiPublicPiCompleteRoute
-  '/api/public/pi/incomplete': typeof ApiPublicPiIncompleteRoute
   '/api/public/pi/reconcile': typeof ApiPublicPiReconcileRoute
   '/api/public/pi/rewards': typeof ApiPublicPiRewardsRoute
   '/api/public/pi/status': typeof ApiPublicPiStatusRoute
@@ -337,7 +328,6 @@ export interface FileRouteTypes {
     | '/api/public/rewards-config'
     | '/api/public/pi/approve'
     | '/api/public/pi/complete'
-    | '/api/public/pi/incomplete'
     | '/api/public/pi/reconcile'
     | '/api/public/pi/rewards'
     | '/api/public/pi/status'
@@ -370,7 +360,6 @@ export interface FileRouteTypes {
     | '/api/public/rewards-config'
     | '/api/public/pi/approve'
     | '/api/public/pi/complete'
-    | '/api/public/pi/incomplete'
     | '/api/public/pi/reconcile'
     | '/api/public/pi/rewards'
     | '/api/public/pi/status'
@@ -404,7 +393,6 @@ export interface FileRouteTypes {
     | '/api/public/rewards-config'
     | '/api/public/pi/approve'
     | '/api/public/pi/complete'
-    | '/api/public/pi/incomplete'
     | '/api/public/pi/reconcile'
     | '/api/public/pi/rewards'
     | '/api/public/pi/status'
@@ -437,7 +425,6 @@ export interface RootRouteChildren {
   ApiPublicRewardsConfigRoute: typeof ApiPublicRewardsConfigRoute
   ApiPublicPiApproveRoute: typeof ApiPublicPiApproveRoute
   ApiPublicPiCompleteRoute: typeof ApiPublicPiCompleteRoute
-  ApiPublicPiIncompleteRoute: typeof ApiPublicPiIncompleteRoute
   ApiPublicPiReconcileRoute: typeof ApiPublicPiReconcileRoute
   ApiPublicPiRewardsRoute: typeof ApiPublicPiRewardsRoute
   ApiPublicPiStatusRoute: typeof ApiPublicPiStatusRoute
@@ -641,13 +628,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicPiCompleteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/pi/incomplete': {
-      id: '/api/public/pi/incomplete'
-      path: '/api/public/pi/incomplete'
-      fullPath: '/api/public/pi/incomplete'
-      preLoaderRoute: typeof ApiPublicPiIncompleteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/pi/reconcile': {
       id: '/api/public/pi/reconcile'
       path: '/api/public/pi/reconcile'
@@ -713,7 +693,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicRewardsConfigRoute: ApiPublicRewardsConfigRoute,
   ApiPublicPiApproveRoute: ApiPublicPiApproveRoute,
   ApiPublicPiCompleteRoute: ApiPublicPiCompleteRoute,
-  ApiPublicPiIncompleteRoute: ApiPublicPiIncompleteRoute,
   ApiPublicPiReconcileRoute: ApiPublicPiReconcileRoute,
   ApiPublicPiRewardsRoute: ApiPublicPiRewardsRoute,
   ApiPublicPiStatusRoute: ApiPublicPiStatusRoute,

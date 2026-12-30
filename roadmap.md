@@ -12,6 +12,6 @@
 - [ ] Activate external Mainnet Pi-to-Auth bridge: owner confirmed no endpoint exists; requires a server-validated identity bridge and matching client connection, not frontend token fabrication.
 - [ ] Verify external Mainnet wallets/ledger RLS: waiting for read-only access or policy definitions. No auth/RLS or complete_pi_payment changes authorized/applied.
 - [x] Scope account/check-in caches to Auth UUID and remove fixed Pi balance from Home; Profile reports unavailable instead of an unverified balance.
-- [ ] Update reputation tiers and growth indicator; use verified IDPoints as the reputation source, as confirmed by the owner.
-- [ ] Add owned Mainnet wallet address loading, account save and per-user cache without schema changes.
-- [ ] Enable PNG delivery/copy fallback and local QR gallery decoding; verify tab stability and tests.
+- [x] Update five reputation tiers and interval percentage using verified IDPoints; Legend remains evaluation-gated. Threshold tests passed.
+- [x] Add owned Mainnet wallet address loading, account metadata save and UUID cache; mocked browser checks passed without database writes.
+- [x] Enable PNG download/share and payload-copy fallback plus local gallery decoding; 49 tests and desktop/mobile navigation checks passed.

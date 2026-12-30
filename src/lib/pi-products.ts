@@ -139,3 +139,32 @@ export function buildMembershipCatalog(now = new Date()): Record<string, PiMembe
     },
   };
 }
+
+/** Compatibility contract for existing purchase callers; independent of membership SKUs. */
+export interface PiProduct {
+  id: string;
+  name: string;
+  description: string;
+  amount: number;
+  memo: string;
+  kind: PiProductKind;
+  reward: { idpoints?: number; durationDays?: number };
+  metadata: Record<string, unknown>;
+}
+
+export const PI_PRODUCTS = {
+  idpoints_starter: {
+    id: "idpoints_starter",
+    name: "IDPoints Starter Pack",
+    description: "Kickstart your journey with 100 IDPoints.",
+    amount: 0.01,
+    memo: "Purchase IDPoints Starter Pack",
+    kind: "idpoints",
+    reward: { idpoints: 100 },
+    metadata: { type: "idpoints", amount: 100 },
+  },
+} satisfies Record<string, PiProduct>;
+
+export function getProduct(id: string): PiProduct | undefined {
+  return id === "idpoints_starter" ? PI_PRODUCTS.idpoints_starter : undefined;
+}
