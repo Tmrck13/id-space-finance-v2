@@ -10,6 +10,11 @@ import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
 import { useSettings, useTap } from "@/lib/app-settings";
 import { useIdpointsBalance } from "@/lib/idpoints-store";
 import { useAccount } from "@/lib/account-store";
+import { useDisplayAvatar } from "@/lib/use-display-avatar";
+import {
+  clearGuestAvatarAndNotify,
+  writeGuestAvatarAndNotify,
+} from "@/lib/avatar-sync";
 import defaultAvatar from "@/assets/avatar.jpg";
 import { REPUTATION_TIERS, reputationProgress } from "@/lib/membership-progression";
 import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
@@ -45,8 +50,8 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_BUCKET = "avatars";
 const IDP_PER_IDR = 9;
 
-const GUEST_AVATAR_KEY = "idspace_mainnet_guest_avatar_v1";
 const GUEST_PROFILE_KEY = "idspace_mainnet_guest_profile_v1";
+const REGISTERED_CACHE_PREFIX = "idspace_registered_at_v1:";
 
 const EXPECTED_PI_NETWORK = "Pi Mainnet";
 const EXPECTED_PI_API_URL = "https://api.minepi.com/v2";
@@ -110,24 +115,25 @@ const EMPTY_OVERRIDES: ProfileOverrides = {
   avatarUrl: null,
 };
 
-function readGuestOverrides(): ProfileOverrides {
-  if (typeof window === "undefined") return EMPTY_OVERRIDES;
+function readGuestProfile(): Partial<Pick<ProfileOverrides, "name" | "username" | "bio">> {
+  if (typeof window === "undefined") return {};
   try {
     const rawProfile = window.localStorage.getItem(GUEST_PROFILE_KEY);
-    const savedAvatar = window.localStorage.getItem(GUEST_AVATAR_KEY);
-    const parsed = rawProfile
-      ? (JSON.parse(rawProfile) as Partial<Pick<ProfileOverrides, "name" | "username" | "bio">>)
-      : null;
-
-    return {
-      name: typeof parsed?.name === "string" ? parsed.name : null,
-      username: typeof parsed?.username === "string" ? parsed.username : null,
-      bio: typeof parsed?.bio === "string" ? parsed.bio : null,
-      avatarUrl: savedAvatar && savedAvatar.trim() ? savedAvatar : null,
-    };
+    if (!rawProfile) return {};
+    return JSON.parse(rawProfile) as Partial<Pick<ProfileOverrides, "name" | "username" | "bio">>;
   } catch {
-    return EMPTY_OVERRIDES;
+    return {};
   }
+}
+
+function readGuestOverrides(): ProfileOverrides {
+  const parsed = readGuestProfile();
+  return {
+    name: typeof parsed.name === "string" ? parsed.name : null,
+    username: typeof parsed.username === "string" ? parsed.username : null,
+    bio: typeof parsed.bio === "string" ? parsed.bio : null,
+    avatarUrl: null,
+  };
 }
 
 function writeGuestProfile(payload: { name: string; username: string; bio: string }): void {
@@ -139,23 +145,36 @@ function writeGuestProfile(payload: { name: string; username: string; bio: strin
   }
 }
 
-function writeGuestAvatar(dataUrl: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(GUEST_AVATAR_KEY, dataUrl);
-  } catch {
-    // Abaikan jika kuota localStorage penuh atau ukuran melebihi batas
-  }
-}
-
 function clearGuestStorage(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(GUEST_AVATAR_KEY);
     window.localStorage.removeItem(GUEST_PROFILE_KEY);
   } catch {
     // Abaikan error storage
   }
+  clearGuestAvatarAndNotify();
+}
+
+function resolveFirstRegisteredAt(key: string, serverDate?: string | null): string {
+  const normalizedServer = serverDate && serverDate !== "—" ? serverDate : null;
+  if (typeof window === "undefined") return normalizedServer ?? "—";
+  const storageKey = `${REGISTERED_CACHE_PREFIX}${key || "default"}`;
+  try {
+    const existing = window.localStorage.getItem(storageKey);
+    if (existing) return existing;
+    if (normalizedServer) {
+      window.localStorage.setItem(storageKey, normalizedServer);
+      return normalizedServer;
+    }
+    if (key && key !== "guest") {
+      const nowIso = new Date().toISOString();
+      window.localStorage.setItem(storageKey, nowIso);
+      return nowIso;
+    }
+  } catch {
+    // Abaikan error storage
+  }
+  return normalizedServer ?? "—";
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -212,7 +231,7 @@ function ProfilePage() {
     walletAddress?: string;
     refresh?: () => Promise<void> | void;
   };
-  const { user: piUser, signOut: piSignOut } = usePiAuth() as ReturnType<typeof usePiAuth> & {
+  const { status: piStatus, user: piUser, signOut: piSignOut } = usePiAuth() as ReturnType<typeof usePiAuth> & {
     signOut?: () => Promise<void> | void;
   };
 
@@ -223,7 +242,9 @@ function ProfilePage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const activeSessionKey = account.signedIn ? `${account.memberId ?? ""}:${piUser?.uid ?? ""}` : "guest";
+  const piAuthed = piStatus === "authenticated" && Boolean(piUser?.uid);
+  const identityKey = account.memberId || piUser?.uid || "guest";
+  const activeSessionKey = account.signedIn || piAuthed ? `${identityKey}` : "guest";
   const prevSessionKeyRef = useRef<string>(activeSessionKey);
   const prevAvatarOverrideRef = useRef<string | null>(null);
 
@@ -246,37 +267,62 @@ function ProfilePage() {
   useEffect(() => {
     if (prevSessionKeyRef.current !== activeSessionKey) {
       prevSessionKeyRef.current = activeSessionKey;
-      setOverrides(account.signedIn ? EMPTY_OVERRIDES : readGuestOverrides());
+      setOverrides(account.signedIn || piAuthed ? EMPTY_OVERRIDES : readGuestOverrides());
       setSection("overview");
     }
-  }, [activeSessionKey, account.signedIn]);
+  }, [activeSessionKey, account.signedIn, piAuthed]);
 
+  const displayAvatar = useDisplayAvatar(overrides.avatarUrl);
   const reputationReady = account.signedIn && !account.loading && !account.error;
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
-  const accountAvatar = account.avatar ?? account.avatarUrl ?? defaultAvatar;
+  const piUsernameFormatted = piUser?.username ? `@${piUser.username.replace(/^@/, "")}` : "—";
+  const effectiveMemberId =
+    account.memberId && account.memberId !== "—"
+      ? account.memberId
+      : piUser?.uid
+        ? `PI-${piUser.uid.slice(0, 8).toUpperCase()}`
+        : "—";
+  const registeredDate = resolveFirstRegisteredAt(
+    identityKey,
+    account.registeredAt ?? (piAuthed ? new Date().toISOString() : null)
+  );
 
   const user: UserProfileView = account.signedIn
     ? {
         ...DEMO_USER,
-        name: overrides.name ?? account.displayName,
-        username: overrides.username ?? (account.username ? `@${account.username}` : "—"),
+        name: overrides.name ?? account.displayName ?? piUsernameFormatted,
+        username: overrides.username ?? (account.username ? `@${account.username}` : piUsernameFormatted),
         bio: overrides.bio ?? account.bio ?? DEMO_USER.bio,
-        memberId: account.memberId ?? "—",
+        memberId: effectiveMemberId,
         walletAddress: account.walletAddress ?? "—",
-        registeredAt: account.registeredAt ?? "—",
+        registeredAt: registeredDate,
         membership: REPUTATION_TIERS[progression.current]!.name,
         level: progression.current + 1,
         piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
-        avatarUrl: overrides.avatarUrl ?? accountAvatar,
+        avatarUrl: displayAvatar,
       }
-    : {
-        ...DEMO_USER,
-        name: overrides.name ?? DEMO_USER.name,
-        username: overrides.username ?? DEMO_USER.username,
-        bio: overrides.bio ?? DEMO_USER.bio,
-        piBalance: "Unavailable",
-        avatarUrl: overrides.avatarUrl ?? defaultAvatar,
-      };
+    : piAuthed
+      ? {
+          ...DEMO_USER,
+          name: overrides.name ?? piUsernameFormatted,
+          username: overrides.username ?? piUsernameFormatted,
+          bio: overrides.bio ?? DEMO_USER.bio,
+          memberId: effectiveMemberId,
+          walletAddress: account.walletAddress ?? "—",
+          registeredAt: registeredDate,
+          membership: REPUTATION_TIERS[0]!.name,
+          level: 1,
+          piBalance: "Unavailable",
+          avatarUrl: displayAvatar,
+        }
+      : {
+          ...DEMO_USER,
+          name: overrides.name ?? DEMO_USER.name,
+          username: overrides.username ?? DEMO_USER.username,
+          bio: overrides.bio ?? DEMO_USER.bio,
+          piBalance: "Unavailable",
+          avatarUrl: displayAvatar,
+        };
 
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
 
@@ -304,11 +350,11 @@ function ProfilePage() {
           return;
         }
         const persistedDataUrl = await readFileAsDataUrl(file);
-        writeGuestAvatar(persistedDataUrl);
+        writeGuestAvatarAndNotify(persistedDataUrl);
         setOverrides((prev) => ({ ...prev, avatarUrl: persistedDataUrl }));
         toast.info(
           piUser?.uid
-            ? "Foto tersimpan lokal (Guest/Mainnet). Sesi Supabase belum aktif untuk simpan permanen."
+            ? "Foto tersimpan lokal untuk akun Pi ini. Sesi Supabase belum aktif untuk simpan permanen."
             : "Foto tersimpan lokal di browser. Masuk untuk menyimpan permanen ke akun."
         );
         return;
@@ -332,6 +378,7 @@ function ProfilePage() {
 
       if (profileError) throw profileError;
 
+      writeGuestAvatarAndNotify(finalUrl);
       setOverrides((prev) => ({ ...prev, avatarUrl: finalUrl }));
       await account.refresh?.();
       toast.success("Foto profil berhasil diperbarui.");
@@ -345,10 +392,10 @@ function ProfilePage() {
   };
 
   const handleSaveProfile = async (payload: { name: string; username: string; bio: string }) => {
-    const cleanName = payload.name.trim() || DEMO_USER.name;
+    const cleanName = payload.name.trim() || (piAuthed ? piUsernameFormatted : DEMO_USER.name);
     const cleanUsername = payload.username.replace(/^@+/, "").trim();
     const cleanBio = payload.bio.trim();
-    const formattedUsername = cleanUsername ? `@${cleanUsername}` : "—";
+    const formattedUsername = cleanUsername ? `@${cleanUsername}` : piAuthed ? piUsernameFormatted : "—";
 
     const previousOverrides = overrides;
 
@@ -775,9 +822,9 @@ function IslamicCard({ user, balance, onBack }: { user: UserProfileView; balance
                 className="h-16 w-16 rounded-full object-cover"
               />
             </div>
-            <div className="flex-1">
-              <div className="text-lg font-semibold text-white">{user.name}</div>
-              <div className="text-xs text-emerald-200/70">{user.username}</div>
+            <div className="flex-1 min-w-0">
+              <div className="text-lg font-semibold text-white truncate">{user.name}</div>
+              <div className="text-xs text-emerald-200/70 truncate">{user.username}</div>
               <div className="mt-1 flex items-center gap-1">
                 <Crown className="h-3 w-3" style={{ color: memberColor }} />
                 <span className="text-xs font-medium" style={{ color: memberColor }}>
