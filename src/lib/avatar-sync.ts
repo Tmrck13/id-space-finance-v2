@@ -11,14 +11,19 @@ export function readGuestAvatar(): string | null {
   }
 }
 
-export function writeGuestAvatarAndNotify(dataUrl: string): void {
-  if (typeof window === "undefined") return;
+export function writeGuestAvatarAndNotify(dataUrl: string): boolean {
+  if (typeof window === "undefined") return false;
+  let saved = false;
   try {
     window.localStorage.setItem(GUEST_AVATAR_KEY, dataUrl);
+    saved = true;
   } catch {
-    // Abaikan jika kuota localStorage penuh
+    saved = false;
   }
-  window.dispatchEvent(new CustomEvent(AVATAR_UPDATED_EVENT, { detail: { avatarUrl: dataUrl } }));
+  window.dispatchEvent(
+    new CustomEvent(AVATAR_UPDATED_EVENT, { detail: { avatarUrl: dataUrl, saved } }),
+  );
+  return saved;
 }
 
 export function clearGuestAvatarAndNotify(): void {
@@ -28,7 +33,7 @@ export function clearGuestAvatarAndNotify(): void {
   } catch {
     // Abaikan error storage
   }
-  window.dispatchEvent(new CustomEvent(AVATAR_UPDATED_EVENT, { detail: { avatarUrl: null } }));
+  window.dispatchEvent(new CustomEvent(AVATAR_UPDATED_EVENT, { detail: { avatarUrl: null, saved: true } }));
 }
 
 export function subscribeGuestAvatar(callback: (avatarUrl: string | null) => void): () => void {
