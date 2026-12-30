@@ -14,6 +14,8 @@ import { useNotifications } from "@/lib/notification-store";
 import { useAnnouncements } from "@/components/idspace/announcements";
 import { useDisplayAvatar } from "@/lib/use-display-avatar";
 
+const OPEN_SETTINGS_EVENT = "idspace:open-settings";
+
 /* ---------- Living background (client-only stars to avoid SSR mismatch) ---------- */
 export function LivingBackground() {
   const [mounted, setMounted] = useState(false);
@@ -124,7 +126,6 @@ const NAV: Array<{ icon: typeof Home; label: string; to?: string }> = [
 
 export function Sidebar({ active }: { active: string }) {
   const { unreadCount } = useNotifications();
-  // Real signed-in identity (guest state when nobody is signed in).
   const account = useAccount();
   const sidebarAvatar = useDisplayAvatar();
   return (
@@ -178,7 +179,19 @@ export function Sidebar({ active }: { active: string }) {
           return to ? (
             <Link key={label} to={to} className={cls} style={style}>{inner}</Link>
           ) : (
-            <button key={label} className={cls} style={style}>{inner}</button>
+            <button
+              type="button"
+              key={label}
+              onClick={() => {
+                if (label === "Settings" && typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: "language" } }));
+                }
+              }}
+              className={cls}
+              style={style}
+            >
+              {inner}
+            </button>
           );
         })}
       </nav>
@@ -231,6 +244,7 @@ function HeaderActions() {
         )}
       </Link>
       <button
+        type="button"
         onClick={() => { tap(); setScannerOpen(true); }}
         className="grid h-10 w-10 place-items-center rounded-full glass-card transition active:scale-95 hover:-translate-y-0.5"
         aria-label="Scan"
@@ -302,7 +316,7 @@ function BottomNav({
           return it.to ? (
             <Link key={it.key} to={it.to} onClick={tap} className={cls} style={style}>{inner}</Link>
           ) : (
-            <button key={it.key} onClick={handle} className={cls} style={style}>{inner}</button>
+            <button type="button" onClick={handle} className={cls} style={style}>{inner}</button>
           );
         })())}
       </div>
@@ -333,6 +347,18 @@ export function AppShell({ active, children }: { active: string; children: React
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Keeps the notification badge fed with real, admin-published notifications.
   useAnnouncements();
+
+  useEffect(() => {
+    const handleOpenSettings = () => {
+      setMenuOpen(false);
+      setSettingsOpen(true);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_EVENT, handleOpenSettings);
+    };
+  }, []);
+
   return (
     <div className="min-h-screen text-white font-sans" style={{ fontFamily: "Inter, system-ui" }}>
       <LivingBackground/>
