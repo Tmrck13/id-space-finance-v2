@@ -225,6 +225,8 @@ function ProfilePage() {
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount() as ReturnType<typeof useAccount> & {
     bio?: string;
+    fullName?: string | null;
+    memberCode?: string | null;
     avatar?: string;
     avatarUrl?: string;
     registeredAt?: string;
@@ -243,7 +245,7 @@ function ProfilePage() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const piAuthed = piStatus === "authenticated" && Boolean(piUser?.uid);
-  const identityKey = account.memberId || piUser?.uid || "guest";
+  const identityKey = account.memberCode || account.memberId || piUser?.uid || "guest";
   const activeSessionKey = account.signedIn || piAuthed ? `${identityKey}` : "guest";
   const prevSessionKeyRef = useRef<string>(activeSessionKey);
   const prevAvatarOverrideRef = useRef<string | null>(null);
@@ -277,21 +279,29 @@ function ProfilePage() {
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
   const piUsernameFormatted = piUser?.username ? `@${piUser.username.replace(/^@/, "")}` : "—";
   const effectiveMemberId =
-    account.memberId && account.memberId !== "—"
-      ? account.memberId
-      : piUser?.uid
-        ? `PI-${piUser.uid.slice(0, 8).toUpperCase()}`
-        : "—";
+    account.memberCode && account.memberCode !== "—"
+      ? account.memberCode
+      : account.memberId && account.memberId !== "—"
+        ? account.memberId
+        : piUser?.uid
+          ? `PI-${piUser.uid.slice(0, 8).toUpperCase()}`
+          : "—";
   const registeredDate = resolveFirstRegisteredAt(
     identityKey,
     account.registeredAt ?? (piAuthed ? new Date().toISOString() : null)
   );
 
+  const serverDisplayName =
+    account.fullName?.trim() ||
+    (account.displayName && account.displayName !== "Guest" ? account.displayName : null) ||
+    account.username ||
+    piUsernameFormatted;
+
   const user: UserProfileView = account.signedIn
     ? {
         ...DEMO_USER,
-        name: overrides.name ?? account.displayName ?? piUsernameFormatted,
-        username: overrides.username ?? (account.username ? `@${account.username}` : piUsernameFormatted),
+        name: overrides.name ?? serverDisplayName,
+        username: overrides.username ?? (account.username ? `@${account.username.replace(/^@/, "")}` : piUsernameFormatted),
         bio: overrides.bio ?? account.bio ?? DEMO_USER.bio,
         memberId: effectiveMemberId,
         walletAddress: account.walletAddress ?? "—",
@@ -409,20 +419,36 @@ function ProfilePage() {
       const authUid = authError ? null : authData.user?.id;
 
       if (authUid) {
+        const updatePayload: Record<string, unknown> = {
+          username: cleanUsername || null,
+          updated_at: new Date().toISOString(),
+        };
+        if (cleanName) updatePayload.full_name = cleanName;
+
         const { error } = await supabase
           .from("profiles")
-          .update({
-            username: cleanUsername || null,
-            updated_at: new Date().toISOString(),
-          })
+          .update(updatePayload)
           .eq("id", authUid);
-        if (error) throw error;
+
+        if (error) {
+          // Fallback jika kolom full_name belum ada di cache schema
+          const { error: fallbackError } = await supabase
+            .from("profiles")
+            .update({
+              username: cleanUsername || null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", authUid);
+          if (fallbackError) throw fallbackError;
+        }
+
         await account.refresh?.();
-        setOverrides({
-          ...EMPTY_OVERRIDES,
+        setOverrides((prev) => ({
+          ...prev,
           name: cleanName,
+          username: formattedUsername,
           bio: cleanBio,
-        });
+        }));
       } else {
         const nextGuest = {
           name: cleanName,
