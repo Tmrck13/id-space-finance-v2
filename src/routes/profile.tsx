@@ -45,6 +45,22 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_BUCKET = "avatars";
 const IDP_PER_IDR = 9;
 
+const EXPECTED_PI_NETWORK = "Pi Mainnet";
+const EXPECTED_PI_API_URL = "https://api.minepi.com/v2";
+const EXPECTED_PI_HORIZON_URL = "https://api.mainnet.minepi.com";
+
+const envPiNetwork =
+  (import.meta.env?.VITE_PI_NETWORK_PASSPHRASE as string | undefined) ?? EXPECTED_PI_NETWORK;
+const envPiApiUrl =
+  (import.meta.env?.VITE_PI_API_URL as string | undefined) ?? EXPECTED_PI_API_URL;
+const envPiHorizonUrl =
+  (import.meta.env?.VITE_PI_HORIZON_URL as string | undefined) ?? EXPECTED_PI_HORIZON_URL;
+
+const isMainnetConfigValid =
+  envPiNetwork === EXPECTED_PI_NETWORK &&
+  envPiApiUrl.startsWith("https://api.minepi.com") &&
+  envPiHorizonUrl.startsWith("https://api.mainnet.minepi.com");
+
 interface UserProfileView {
   name: string;
   username: string;
@@ -109,6 +125,18 @@ function isBlobUrl(url?: string | null): boolean {
   return Boolean(url && url.startsWith("blob:"));
 }
 
+async function requireActiveAuthUid(): Promise<string | null> {
+  if (!isMainnetConfigValid) {
+    toast.error("Konfigurasi Pi Mainnet belum sesuai. Periksa environment sebelum menyimpan.");
+    return null;
+  }
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user?.id) {
+    return null;
+  }
+  return data.user.id;
+}
+
 function ProfilePage() {
   const { t } = useSettings();
   const tap = useTap();
@@ -133,7 +161,6 @@ function ProfilePage() {
   const prevSessionKeyRef = useRef<string>(activeSessionKey);
   const prevAvatarOverrideRef = useRef<string | null>(null);
 
-  // Revoke blob URLs when replaced or unmounted
   useEffect(() => {
     const prev = prevAvatarOverrideRef.current;
     if (prev && prev !== overrides.avatarUrl && isBlobUrl(prev)) {
@@ -150,7 +177,6 @@ function ProfilePage() {
     };
   }, []);
 
-  // Reset local overrides when switching accounts or signing out
   useEffect(() => {
     if (prevSessionKeyRef.current !== activeSessionKey) {
       prevSessionKeyRef.current = activeSessionKey;
@@ -204,15 +230,17 @@ function ProfilePage() {
     setUploadingAvatar(true);
 
     try {
-      const { data: authData } = await supabase.auth.getUser();
-      const authUid = authData.user?.id;
-
+      const authUid = await requireActiveAuthUid();
       if (!authUid) {
-        if (piUser?.uid) {
-          toast.info("Preview foto aktif. Sesi Supabase belum aktif untuk menyimpan permanen.");
-        } else {
-          toast.info("Preview foto aktif. Masuk untuk menyimpan permanen ke akun.");
+        if (!isMainnetConfigValid) {
+          setOverrides((prev) => ({ ...prev, avatarUrl: previousAvatar }));
+          return;
         }
+        toast.info(
+          piUser?.uid
+            ? "Preview foto aktif. Sesi Supabase Mainnet belum aktif untuk menyimpan permanen."
+            : "Preview foto aktif. Masuk untuk menyimpan permanen ke akun."
+        );
         return;
       }
 
@@ -254,9 +282,14 @@ function ProfilePage() {
 
     const previousOverrides = overrides;
 
+    if (!isMainnetConfigValid) {
+      toast.error("Konfigurasi Pi Mainnet belum sesuai. Perubahan dibatalkan.");
+      return;
+    }
+
     try {
-      const { data: authData } = await supabase.auth.getUser();
-      const authUid = authData.user?.id;
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      const authUid = authError ? null : authData.user?.id;
 
       if (authUid) {
         const { error } = await supabase
@@ -412,6 +445,26 @@ function Overview({
         </div>
         <h1 className="mt-3 text-xl font-semibold text-white">{user.name}</h1>
         <p className="text-xs text-emerald-200/60">{user.username}</p>
+        <div className="mt-1.5 flex items-center justify-center gap-1.5">
+          <span
+            className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-wide"
+            style={
+              isMainnetConfigValid
+                ? {
+                    background: "rgba(86, 255, 118, 0.12)",
+                    border: "1px solid rgba(86, 255, 118, 0.35)",
+                    color: "#56FF76",
+                  }
+                : {
+                    background: "rgba(255, 159, 159, 0.14)",
+                    border: "1px solid rgba(255, 159, 159, 0.4)",
+                    color: "#FF9F9F",
+                  }
+            }
+          >
+            {isMainnetConfigValid ? "Pi Mainnet" : "Env Mismatch — Cek Mainnet"}
+          </span>
+        </div>
         {user.bio && <p className="mt-1 text-xs text-emerald-100/70">{user.bio}</p>}
         <div className="mt-2 flex items-center justify-center gap-2">
           <Crown className="h-4 w-4" style={{ color: memberColor }} />
