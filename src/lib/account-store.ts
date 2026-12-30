@@ -8,7 +8,7 @@
  *
  * Data path: browser session (Supabase) -> getMyAccount() server fn -> RLS.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,6 +22,8 @@ export type AccountView = {
   displayName: string;
   username: string | null;
   avatar: string | null;
+  /** Alias for consumers expecting `avatarUrl` (e.g. ProfilePage). */
+  avatarUrl: string | null;
   membership: string;
   memberId: string | null;
   roles: string[];
@@ -32,7 +34,11 @@ export type AccountView = {
   idpointsBalance: number;
   cashbackBalance: number;
   ledger: Array<Record<string, unknown>>;
+  /** Forces re-fetching the account row (including `profiles.avatar`). */
+  refresh: () => Promise<void>;
 };
+
+const NOOP_REFRESH = async () => {};
 
 const GUEST: AccountView = {
   loading: false,
@@ -41,6 +47,7 @@ const GUEST: AccountView = {
   displayName: "Guest",
   username: null,
   avatar: null,
+  avatarUrl: null,
   membership: "Bronze",
   memberId: null,
   roles: [],
@@ -50,6 +57,7 @@ const GUEST: AccountView = {
   idpointsBalance: 0,
   cashbackBalance: 0,
   ledger: [],
+  refresh: NOOP_REFRESH,
 };
 
 /** True once a Supabase session exists in this browser. */
@@ -83,21 +91,30 @@ export function useAccount(): AccountView {
     retry: 1,
   });
 
+  const refresh = useCallback(async () => {
+    if (!userId) return;
+    await query.refetch();
+  }, [query, userId]);
+
   if (!userId) {
-    return { ...GUEST, loading: userId === undefined };
+    return { ...GUEST, loading: userId === undefined, refresh: NOOP_REFRESH };
   }
-  if (query.isPending) return { ...GUEST, loading: true, signedIn: true };
+  if (query.isPending) {
+    return { ...GUEST, loading: true, signedIn: true, refresh };
+  }
   if (query.error || !query.data) {
     return {
       ...GUEST,
       signedIn: true,
       error: query.error instanceof Error ? query.error.message : "Failed to load account",
+      refresh,
     };
   }
 
   const { profile, wallet, roles, ledger } = query.data;
   const roleList = (roles ?? []).map(String);
   const username = profile?.username ?? null;
+  const avatar = profile?.avatar ?? null;
 
   return {
     loading: false,
@@ -105,7 +122,8 @@ export function useAccount(): AccountView {
     signedIn: true,
     displayName: username ?? profile?.email?.split("@")[0] ?? "Member",
     username,
-    avatar: profile?.avatar ?? null,
+    avatar,
+    avatarUrl: avatar,
     membership: profile?.membership_level ?? "Bronze",
     memberId: profile?.id ?? null,
     roles: roleList,
@@ -115,5 +133,6 @@ export function useAccount(): AccountView {
     idpointsBalance: Number(wallet?.idpoints_balance ?? 0),
     cashbackBalance: Number(wallet?.cashback_balance ?? 0),
     ledger: (ledger ?? []) as Array<Record<string, unknown>>,
+    refresh,
   };
 }
