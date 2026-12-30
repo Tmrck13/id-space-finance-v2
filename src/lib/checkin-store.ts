@@ -13,6 +13,7 @@ import {
   claimDailyCheckin,
   getCheckinStatus,
   type CheckinStatus,
+  type ClaimCheckinInput,
   type ClaimResult,
 } from "@/lib/checkin.functions";
 
@@ -130,7 +131,9 @@ function normalizeCheckinStatus(raw: unknown): CheckinStatus {
     cyclesCompleted: Number(obj.cyclesCompleted ?? 0) || 0,
     cycleIndex,
     cycleStartDay,
-    day30BonusActive: Boolean(obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29)),
+    day30BonusActive: Boolean(
+      obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29),
+    ),
     idpointsBalance: Number(obj.idpointsBalance ?? 0) || 0,
     lastClaimAt: obj.lastClaimAt ?? null,
     nextClaimAt: obj.nextClaimAt ?? null,
@@ -154,12 +157,20 @@ async function fetchStatusWithFallback(
 }
 
 async function claimWithFallback(
-  claimFn: () => Promise<ClaimResult>,
+  claimFn: (input?: ClaimCheckinInput) => Promise<ClaimResult>,
+  adSessionId?: string | null,
 ): Promise<ClaimResult> {
+  const cleanAdSessionId =
+    typeof adSessionId === "string" && adSessionId.trim().length > 0
+      ? adSessionId.trim()
+      : null;
+
   try {
-    return await claimFn();
+    return await claimFn({ adSessionId: cleanAdSessionId });
   } catch {
-    const { data, error } = await supabase.rpc("claim_daily_checkin");
+    const { data, error } = await supabase.rpc("claim_daily_checkin", {
+      p_ad_session_id: cleanAdSessionId,
+    });
     if (error) throw new Error(error.message);
     const normalized = normalizeCheckinStatus(data);
     const raw = (data && typeof data === "object" ? data : {}) as Partial<ClaimResult>;
@@ -208,7 +219,11 @@ export function useServerCheckin() {
   });
 
   const mutation = useMutation({
-    mutationFn: () => claimWithFallback(() => claimFn() as Promise<ClaimResult>),
+    mutationFn: (adSessionId?: string | null) =>
+      claimWithFallback(
+        (input) => claimFn({ data: input }) as Promise<ClaimResult>,
+        adSessionId,
+      ),
     onSuccess: (res) => {
       qc.setQueryData(["checkin-status", userId], res);
       // wallet balance changed -> refresh the account view too
@@ -233,7 +248,10 @@ export function useServerCheckin() {
     rewards: rawStatus.rewards?.length ? rawStatus.rewards : schedule.rewards,
   };
 
-  const claim = useCallback(async () => mutation.mutateAsync(), [mutation]);
+  const claim = useCallback(
+    async (adSessionId?: string | null) => mutation.mutateAsync(adSessionId),
+    [mutation],
+  );
 
   return {
     signedIn: hasSession === true,
