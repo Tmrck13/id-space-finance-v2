@@ -6,6 +6,8 @@ import {
 export type Lang = "id" | "en" | "ko" | "zh" | "zhtw" | "ja" | "ar" | "fr" | "de" | "es" | "ru" | "pt";
 export type Currency = "PI" | "IDR" | "USD" | "EUR" | "KRW" | "CNY" | "INR" | "SAR";
 
+export const OPEN_SETTINGS_EVENT = "idspace:open-settings";
+
 export const LANGS: { code: Lang; flag: string; name: string; short: string }[] = [
   { code: "id",   flag: "🇮🇩", name: "Bahasa Indonesia", short: "ID" },
   { code: "en",   flag: "🇺🇸", name: "English",         short: "EN" },
@@ -544,24 +546,47 @@ type Ctx = Settings & {
   symbol: string;
   playClick: () => void;
   tapHaptic: () => void;
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  openSettings: () => void;
 };
 
 const SettingsCtx = createContext<Ctx | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [s, setS] = useState<Settings>(DEFAULT);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem("idspace.settings");
       if (raw) {
         const parsed = JSON.parse(raw);
-        // Validate lang is still a supported code
         const validLangs = LANGS.map((l) => l.code);
         if (parsed.lang && !validLangs.includes(parsed.lang)) parsed.lang = DEFAULT.lang;
         setS({ ...DEFAULT, ...parsed });
       }
     } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = s.lang === "zhtw" ? "zh-TW" : s.lang;
+    document.documentElement.dir = s.lang === "ar" ? "rtl" : "ltr";
+  }, [s.lang]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOpen = () => setSettingsOpen(true);
+    window.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+  }, []);
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: "language" } }));
+    }
   }, []);
 
   const persist = useCallback((next: Settings) => {
@@ -622,7 +647,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     ...s, set, t, fmt, convert, symbol, playClick, tapHaptic,
-  }), [s, set, t, fmt, convert, symbol, playClick, tapHaptic]);
+    settingsOpen, setSettingsOpen, openSettings,
+  }), [s, set, t, fmt, convert, symbol, playClick, tapHaptic, settingsOpen, openSettings]);
 
   return <SettingsCtx.Provider value={value}>{children}</SettingsCtx.Provider>;
 }
