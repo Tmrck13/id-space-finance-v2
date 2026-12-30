@@ -5,7 +5,6 @@ import {
   PlayCircle, LineChart as LineChartIcon, Gift, Target, Ship, User,
   Settings, Home, BarChart3, RefreshCw, Crown, Sparkles,
 } from "lucide-react";
-import avatar from "@/assets/avatar.jpg";
 import { MenuDrawer, SettingsDialog } from "@/components/idspace/menu-drawer";
 import { useSettings, useTap } from "@/lib/app-settings";
 import { MemberScannerDialog } from "@/components/idspace/member-card";
@@ -13,6 +12,7 @@ import { PiAuthWidget } from "@/components/idspace/pi-auth-widget";
 import { useAccount } from "@/lib/account-store";
 import { useNotifications } from "@/lib/notification-store";
 import { useAnnouncements } from "@/components/idspace/announcements";
+import { useDisplayAvatar } from "@/lib/use-display-avatar";
 
 /* ---------- Living background (client-only stars to avoid SSR mismatch) ---------- */
 export function LivingBackground() {
@@ -53,7 +53,7 @@ export function LivingBackground() {
 /* ---------- Building blocks ---------- */
 export function GoldRing({ children, size = 56 }: { children: ReactNode; size?: number }) {
   return (
-    <div className="relative grid place-items-center rounded-full anim-pulse-glow"
+    <div className="relative grid shrink-0 aspect-square place-items-center overflow-hidden rounded-full anim-pulse-glow"
       style={{
         width: size, height: size,
         background: "radial-gradient(circle at 30% 30%, #12351D, #050806)",
@@ -126,13 +126,14 @@ export function Sidebar({ active }: { active: string }) {
   const { unreadCount } = useNotifications();
   // Real signed-in identity (guest state when nobody is signed in).
   const account = useAccount();
+  const sidebarAvatar = useDisplayAvatar();
   return (
     <aside className="hidden lg:flex sticky top-0 h-screen w-64 shrink-0 flex-col gap-4 p-4"
       style={{ background: "linear-gradient(180deg, rgba(11,26,18,.9), rgba(5,8,6,.95))",
         borderRight: "1px solid rgba(255,215,106,.15)" }}>
       <div className="glass-card flex flex-col items-center gap-2 p-4">
-        <div className="anim-pulse-glow rounded-full p-[3px]" style={{ background: "linear-gradient(135deg, #FFD76A, #56FF76)" }}>
-          <img src={account.avatar ?? avatar} alt={account.displayName} className="h-20 w-20 rounded-full object-cover" />
+        <div className="anim-pulse-glow shrink-0 aspect-square overflow-hidden rounded-full p-[3px]" style={{ background: "linear-gradient(135deg, #FFD76A, #56FF76)" }}>
+          <img src={sidebarAvatar} alt={account.displayName} className="h-20 w-20 shrink-0 aspect-square rounded-full object-cover" />
         </div>
         <div className="mt-2 text-lg font-semibold text-white">
           {account.loading ? "…" : account.displayName}
