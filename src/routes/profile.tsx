@@ -43,6 +43,7 @@ const LEVEL_COLORS: Record<string, string> = {
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_BUCKET = "avatars";
+const IDP_PER_IDR = 9;
 
 interface UserProfileView {
   name: string;
@@ -76,10 +77,24 @@ const DEMO_USER: UserProfileView = {
 
 type Section = "overview" | "edit" | "card" | "membership" | "wallet" | "security" | "help" | "about";
 
+interface ProfileOverrides {
+  name: string | null;
+  username: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+}
+
+const EMPTY_OVERRIDES: ProfileOverrides = {
+  name: null,
+  username: null,
+  bio: null,
+  avatarUrl: null,
+};
+
 function formatDate(value?: string | null): string {
   if (!value || value === "—") return "—";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString();
+  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString("id-ID");
 }
 
 function getExt(file: File): string {
@@ -88,6 +103,10 @@ function getExt(file: File): string {
   if (file.type === "image/png") return "png";
   if (file.type === "image/webp") return "webp";
   return "jpg";
+}
+
+function isBlobUrl(url?: string | null): boolean {
+  return Boolean(url && url.startsWith("blob:"));
 }
 
 function ProfilePage() {
@@ -106,13 +125,39 @@ function ProfilePage() {
   };
 
   const [section, setSection] = useState<Section>("overview");
-  const [editName, setEditName] = useState<string | null>(null);
-  const [editUsername, setEditUsername] = useState<string | null>(null);
-  const [editBio, setEditBio] = useState<string | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [overrides, setOverrides] = useState<ProfileOverrides>(EMPTY_OVERRIDES);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeSessionKey = account.signedIn ? `${account.memberId ?? ""}:${piUser?.uid ?? ""}` : "guest";
+  const prevSessionKeyRef = useRef<string>(activeSessionKey);
+  const prevAvatarOverrideRef = useRef<string | null>(null);
+
+  // Revoke blob URLs when replaced or unmounted
+  useEffect(() => {
+    const prev = prevAvatarOverrideRef.current;
+    if (prev && prev !== overrides.avatarUrl && isBlobUrl(prev)) {
+      URL.revokeObjectURL(prev);
+    }
+    prevAvatarOverrideRef.current = overrides.avatarUrl;
+  }, [overrides.avatarUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (prevAvatarOverrideRef.current && isBlobUrl(prevAvatarOverrideRef.current)) {
+        URL.revokeObjectURL(prevAvatarOverrideRef.current);
+      }
+    };
+  }, []);
+
+  // Reset local overrides when switching accounts or signing out
+  useEffect(() => {
+    if (prevSessionKeyRef.current !== activeSessionKey) {
+      prevSessionKeyRef.current = activeSessionKey;
+      setOverrides(EMPTY_OVERRIDES);
+      setSection("overview");
+    }
+  }, [activeSessionKey]);
 
   const reputationReady = account.signedIn && !account.loading && !account.error;
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
@@ -120,24 +165,24 @@ function ProfilePage() {
   const user: UserProfileView = account.signedIn
     ? {
         ...DEMO_USER,
-        name: editName ?? account.displayName,
-        username: editUsername ?? (account.username ? `@${account.username}` : "—"),
-        bio: editBio ?? account.bio ?? DEMO_USER.bio,
+        name: overrides.name ?? account.displayName,
+        username: overrides.username ?? (account.username ? `@${account.username}` : "—"),
+        bio: overrides.bio ?? account.bio ?? DEMO_USER.bio,
         memberId: account.memberId ?? "—",
         walletAddress: account.walletAddress ?? "—",
         registeredAt: account.registeredAt ?? "—",
         membership: REPUTATION_TIERS[progression.current]!.name,
         level: progression.current + 1,
         piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
-        avatarUrl: avatarUrl ?? account.avatarUrl ?? defaultAvatar,
+        avatarUrl: overrides.avatarUrl ?? account.avatarUrl ?? defaultAvatar,
       }
     : {
         ...DEMO_USER,
-        name: editName ?? DEMO_USER.name,
-        username: editUsername ?? DEMO_USER.username,
-        bio: editBio ?? DEMO_USER.bio,
+        name: overrides.name ?? DEMO_USER.name,
+        username: overrides.username ?? DEMO_USER.username,
+        bio: overrides.bio ?? DEMO_USER.bio,
         piBalance: "Unavailable",
-        avatarUrl: avatarUrl ?? defaultAvatar,
+        avatarUrl: overrides.avatarUrl ?? defaultAvatar,
       };
 
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
@@ -153,20 +198,26 @@ function ProfilePage() {
       return;
     }
 
+    const previousAvatar = overrides.avatarUrl;
     const previewUrl = URL.createObjectURL(file);
-    setAvatarUrl(previewUrl);
+    setOverrides((prev) => ({ ...prev, avatarUrl: previewUrl }));
     setUploadingAvatar(true);
 
     try {
       const { data: authData } = await supabase.auth.getUser();
-      const uid = authData.user?.id ?? piUser?.uid;
-      if (!uid) {
-        toast.info("Preview foto aktif. Masuk untuk menyimpan permanen ke akun.");
+      const authUid = authData.user?.id;
+
+      if (!authUid) {
+        if (piUser?.uid) {
+          toast.info("Preview foto aktif. Sesi Supabase belum aktif untuk menyimpan permanen.");
+        } else {
+          toast.info("Preview foto aktif. Masuk untuk menyimpan permanen ke akun.");
+        }
         return;
       }
 
       const ext = getExt(file);
-      const path = `${uid}/avatar.${ext}`;
+      const path = `${authUid}/avatar.${ext}`;
       const { error: uploadError } = await supabase.storage
         .from(AVATAR_BUCKET)
         .upload(path, file, { upsert: true, contentType: file.type });
@@ -179,14 +230,15 @@ function ProfilePage() {
       const { error: profileError } = await supabase
         .from("profiles")
         .update({ avatar_url: finalUrl, updated_at: new Date().toISOString() })
-        .eq("id", uid);
+        .eq("id", authUid);
 
       if (profileError) throw profileError;
 
-      setAvatarUrl(finalUrl);
+      setOverrides((prev) => ({ ...prev, avatarUrl: finalUrl }));
       await account.refresh?.();
       toast.success("Foto profil berhasil diperbarui.");
     } catch (err) {
+      setOverrides((prev) => ({ ...prev, avatarUrl: previousAvatar }));
       const msg = err instanceof Error ? err.message : "Gagal mengunggah foto profil.";
       toast.error(msg);
     } finally {
@@ -198,15 +250,15 @@ function ProfilePage() {
     const cleanName = payload.name.trim() || DEMO_USER.name;
     const cleanUsername = payload.username.replace(/^@+/, "").trim();
     const cleanBio = payload.bio.trim();
+    const formattedUsername = cleanUsername ? `@${cleanUsername}` : "—";
 
-    setEditName(cleanName);
-    setEditUsername(cleanUsername ? `@${cleanUsername}` : "—");
-    setEditBio(cleanBio);
+    const previousOverrides = overrides;
 
     try {
       const { data: authData } = await supabase.auth.getUser();
-      const uid = authData.user?.id ?? piUser?.uid;
-      if (uid) {
+      const authUid = authData.user?.id;
+
+      if (authUid) {
         const { error } = await supabase
           .from("profiles")
           .update({
@@ -215,13 +267,23 @@ function ProfilePage() {
             bio: cleanBio,
             updated_at: new Date().toISOString(),
           })
-          .eq("id", uid);
+          .eq("id", authUid);
         if (error) throw error;
         await account.refresh?.();
+        setOverrides(EMPTY_OVERRIDES);
+      } else {
+        setOverrides((prev) => ({
+          ...prev,
+          name: cleanName,
+          username: formattedUsername,
+          bio: cleanBio,
+        }));
       }
+
       toast.success(`${t("common.success")} — Profile updated`);
       setSection("overview");
     } catch (err) {
+      setOverrides(previousOverrides);
       const msg = err instanceof Error ? err.message : "Gagal menyimpan profil.";
       toast.error(msg);
     }
@@ -232,10 +294,8 @@ function ProfilePage() {
     try {
       await piSignOut?.();
       await supabase.auth.signOut();
-      setEditName(null);
-      setEditUsername(null);
-      setEditBio(null);
-      setAvatarUrl(null);
+      setOverrides(EMPTY_OVERRIDES);
+      setSection("overview");
       toast.success("Signed out.");
     } catch {
       toast.error("Gagal keluar dari sesi.");
@@ -319,17 +379,14 @@ function Overview({
   onSection: (s: Section) => void;
   onLogout: () => Promise<void>;
 }) {
-  const idrValue = Math.floor(balance / 9);
+  const idrValue = Math.floor(balance / IDP_PER_IDR);
   const memberColor = LEVEL_COLORS[user.membership] ?? "#FFD76A";
 
   return (
     <>
       <div className="glass-card p-6 text-center mb-4">
         <div className="relative inline-block">
-          <div
-            className="anim-pulse-glow rounded-full p-[3px]"
-            style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76)` }}
-          >
+          <GoldRing color={memberColor} className="anim-pulse-glow">
             <img
               src={user.avatarUrl}
               alt={user.name}
@@ -338,7 +395,7 @@ function Overview({
               }}
               className="h-24 w-24 rounded-full object-cover"
             />
-          </div>
+          </GoldRing>
           <button
             type="button"
             disabled={uploadingAvatar}
@@ -364,12 +421,12 @@ function Overview({
         </div>
         <div className="mt-3 flex justify-center gap-6 text-center">
           <div>
-            <div className="text-lg font-bold gold-shimmer">{balance.toLocaleString()}</div>
+            <div className="text-lg font-bold gold-shimmer">{balance.toLocaleString("id-ID")}</div>
             <div className="text-[10px] text-emerald-100/50 uppercase tracking-widest">IDPoints</div>
           </div>
           <div className="w-px" style={{ background: "rgba(255,215,106,.2)" }} />
           <div>
-            <div className="text-lg font-bold text-white">Rp{idrValue.toLocaleString()}</div>
+            <div className="text-lg font-bold text-white">Rp{idrValue.toLocaleString("id-ID")}</div>
             <div className="text-[10px] text-emerald-100/50 uppercase tracking-widest">Value</div>
           </div>
         </div>
@@ -431,8 +488,8 @@ function Overview({
         <SectionTitle icon={<Settings className="h-4 w-4" />} title="Settings & Legal" />
         <div className="space-y-2">
           <MenuRow icon={<Bell className="h-4 w-4" />} label={t("profile.notificationSettings")} to="/notifications" />
-          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")} onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
-          <MenuRow icon={<Moon className="h-4 w-4" />} label={t("profile.theme")} onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
+          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")} badge="Soon" onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
+          <MenuRow icon={<Moon className="h-4 w-4" />} label={t("profile.theme")} badge="Soon" onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
           <MenuRow icon={<HelpCircle className="h-4 w-4" />} label={t("profile.help")} onClick={() => { tap(); onSection("help"); }} />
           <MenuRow icon={<MessageCircle className="h-4 w-4" />} label={t("profile.support")} onClick={() => { tap(); onSection("about"); }} />
           <MenuRow icon={<FileText className="h-4 w-4" />} label={t("profile.terms")} to="/terms" />
@@ -549,15 +606,20 @@ function IslamicCard({ user, balance, onBack }: { user: UserProfileView; balance
 
   useEffect(() => {
     let alive = true;
-    setQrUrl(null);
-    if (uid && username !== "—") {
-      void import("qrcode")
-        .then((qr) => qr.toDataURL(memberPayload(uid, username), { width: 240, margin: 4 }))
-        .then((url) => {
-          if (alive) setQrUrl(url);
-        })
-        .catch(() => {});
+    if (!uid || username === "—") {
+      setQrUrl(null);
+      return;
     }
+
+    void import("qrcode")
+      .then((qr) => qr.toDataURL(memberPayload(uid, username), { width: 240, margin: 4 }))
+      .then((url) => {
+        if (alive) setQrUrl(url);
+      })
+      .catch(() => {
+        if (alive) setQrUrl(null);
+      });
+
     return () => {
       alive = false;
     };
@@ -611,7 +673,7 @@ function IslamicCard({ user, balance, onBack }: { user: UserProfileView; balance
           <div className="grid grid-cols-2 gap-2 text-xs mb-3">
             <CardField label="Member ID" value={user.memberId} color={memberColor} />
             <CardField label="Level" value={`${user.level} · ${user.rank}`} color="#56FF76" />
-            <CardField label="IDPoints" value={balance.toLocaleString()} color={memberColor} />
+            <CardField label="IDPoints" value={balance.toLocaleString("id-ID")} color={memberColor} />
             <CardField label="Registered" value={formatDate(user.registeredAt)} color="#56FF76" />
           </div>
 
@@ -723,8 +785,8 @@ function WalletSection({ user, balance, onBack }: { user: UserProfileView; balan
         </div>
         <div className="glass-card p-5">
           <SectionTitle icon={<Sparkles className="h-4 w-4" />} title="IDPoints" />
-          <div className="text-3xl font-mono font-bold text-white">{balance.toLocaleString()} IDP</div>
-          <div className="mt-1 text-xs text-emerald-100/50">≈ Rp{Math.floor(balance / 9).toLocaleString()}</div>
+          <div className="text-3xl font-mono font-bold text-white">{balance.toLocaleString("id-ID")} IDP</div>
+          <div className="mt-1 text-xs text-emerald-100/50">≈ Rp{Math.floor(balance / IDP_PER_IDR).toLocaleString("id-ID")}</div>
         </div>
         <PiWalletAddress />
       </div>
@@ -762,6 +824,7 @@ function SecuritySection({ onBack }: { onBack: () => void }) {
               <span style={{ color: "#56FF76" }}>{o.icon}</span>
             </span>
             <span className="flex-1 text-left">{o.label}</span>
+            <span className="rounded bg-emerald-100/10 px-2 py-0.5 text-[10px] text-emerald-100/60">Soon</span>
             <ChevronRight className="h-4 w-4 opacity-50" style={{ color: "#FFD76A" }} />
           </button>
         ))}
@@ -774,12 +837,30 @@ function SecuritySection({ onBack }: { onBack: () => void }) {
 function HelpSection({ onBack }: { onBack: () => void }) {
   const { t } = useSettings();
   const faqs = [
-    { q: "What are IDPoints?", a: "IDPoints (IDP) are the in-app reward currency of ID·SPACE Finance. 9 IDP = Rp1. Earn them via Check-In, Staking, Swaps, and events." },
-    { q: "How does Daily Check-In work?", a: "Claim your reward once every 24 hours. Complete a 7-day streak to earn up to 9,000 IDPoints. Missing a day resets your streak." },
-    { q: "Is my Pi wallet connected?", a: "Go to Wallet → Pi Balance to connect your Pi Network wallet. Pi payments are processed through the Pi Network SDK." },
-    { q: "How do I stake IDPoints?", a: "Go to the Staking page, enter an amount, and click Stake. You earn 12% APR, compounding in real time. Claim or unstake anytime." },
-    { q: "How do I withdraw IDPoints?", a: "Go to Wallet → Withdraw. Enter the amount and your Pi wallet address. Withdrawals are reviewed within 24 hours." },
-    { q: "Is this app Halal?", a: "Yes. ID·SPACE Finance is built on Islamic finance principles — no interest (riba), no gambling (maysir). All features are designed to be Sharia-compliant." },
+    {
+      q: "What are IDPoints?",
+      a: "IDPoints (IDP) are the in-app reward currency of ID·SPACE Finance. Check app_settings for live conversion rates; earn them via Check-In, Staking, Swaps, and events.",
+    },
+    {
+      q: "How does Daily Check-In work?",
+      a: "Claim your reward once every 24 hours across the 30-day check-in schedule. Missing a day resets your streak.",
+    },
+    {
+      q: "Is my Pi wallet connected?",
+      a: "Go to Wallet → Pi Balance to connect your Pi Network wallet. Pi payments are processed through the Pi Network SDK.",
+    },
+    {
+      q: "How do I stake IDPoints?",
+      a: "Go to the Staking page, enter an amount, and click Stake. Active reward terms follow your current app configuration. Claim or unstake anytime.",
+    },
+    {
+      q: "How do I withdraw IDPoints?",
+      a: "Go to Wallet → Withdraw. Enter the amount and your Pi wallet address. Withdrawals are reviewed within 24 hours.",
+    },
+    {
+      q: "Is this app Halal?",
+      a: "Yes. ID·SPACE Finance is built on Islamic finance principles — no interest (riba), no gambling (maysir). All features are designed to be Sharia-compliant.",
+    },
   ];
   return (
     <>
@@ -825,7 +906,7 @@ function AboutSection({ onBack }: { onBack: () => void }) {
         <div className="font-display text-2xl gold-shimmer tracking-[.2em]">ID·SPACE</div>
         <div className="text-xs tracking-[.4em] gold-text mt-1">FINANCE</div>
         <div className="mt-2 text-xs text-emerald-100/60">Built for the Pi Network Ecosystem</div>
-        <div className="mt-1 text-xs text-emerald-100/40">Version 2.0.0</div>
+        <div className="mt-1 text-xs text-emerald-100/40">Version 2.0.3</div>
         <div className="mt-3 font-[Amiri] text-lg" style={{ color: "#FFD76A" }} dir="rtl">
           بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
         </div>
@@ -886,7 +967,19 @@ function InfoRow({ label, value, valueColor }: { label: string; value: string; v
   );
 }
 
-function MenuRow({ icon, label, to, onClick }: { icon: React.ReactNode; label: string; to?: string; onClick?: () => void }) {
+function MenuRow({
+  icon,
+  label,
+  badge,
+  to,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  badge?: string;
+  to?: string;
+  onClick?: () => void;
+}) {
   const tap = useTap();
   const cls = "flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-white transition hover:-translate-y-0.5 active:scale-[.98]";
   const style = { background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" };
@@ -896,6 +989,7 @@ function MenuRow({ icon, label, to, onClick }: { icon: React.ReactNode; label: s
         <span style={{ color: "#56FF76" }}>{icon}</span>
       </span>
       <span className="flex-1 text-left">{label}</span>
+      {badge && <span className="rounded bg-emerald-100/10 px-2 py-0.5 text-[10px] text-emerald-100/60">{badge}</span>}
       <ChevronRight className="h-4 w-4 opacity-50" style={{ color: "#FFD76A" }} />
     </>
   );
@@ -946,5 +1040,3 @@ function Field({
     </div>
   );
 }
-
-void GoldRing;
