@@ -3,10 +3,9 @@
  *
  * The frontend never sends day, streak, reward amount or timestamps.
  * All of that is decided by the SECURITY DEFINER database routines
- * `daily_checkin_status()` and `claim_daily_checkin()`, which credit the
- * wallet exclusively through `post_ledger_entry` and record the claim in
- * `daily_checkin` + `idpoints` in the same transaction (idempotent per
- * user per UTC day via a unique constraint + advisory lock).
+ * `daily_checkin_status()` and `claim_daily_checkin(p_ad_session_id text)`,
+ * which record the claim in `ledger` + `daily_checkin` and update
+ * `wallets` (idempotent per user per UTC day via advisory lock).
  */
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -41,6 +40,10 @@ export type ClaimResult = CheckinStatus & {
   cycleCompleted?: boolean;
 };
 
+export type ClaimCheckinInput = {
+  adSessionId?: string | null;
+};
+
 function normalizeStatus(raw: unknown): CheckinStatus {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Partial<CheckinStatus>;
   const nextDay = Number(obj.nextDay ?? 1) || 1;
@@ -58,7 +61,9 @@ function normalizeStatus(raw: unknown): CheckinStatus {
     cyclesCompleted: Number(obj.cyclesCompleted ?? 0) || 0,
     cycleIndex,
     cycleStartDay,
-    day30BonusActive: Boolean(obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29)),
+    day30BonusActive: Boolean(
+      obj.day30BonusActive ?? (nextDay === 30 && Number(obj.streak ?? 0) >= 29),
+    ),
     idpointsBalance: Number(obj.idpointsBalance ?? 0) || 0,
     lastClaimAt: obj.lastClaimAt ?? null,
     nextClaimAt: obj.nextClaimAt ?? null,
@@ -79,8 +84,16 @@ export const getCheckinStatus = createServerFn({ method: "GET" })
 
 export const claimDailyCheckin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { data, error } = await context.supabase.rpc("claim_daily_checkin");
+  .inputValidator((input?: ClaimCheckinInput) => ({
+    adSessionId:
+      typeof input?.adSessionId === "string" && input.adSessionId.trim().length > 0
+        ? input.adSessionId.trim()
+        : null,
+  }))
+  .handler(async ({ context, data: input }) => {
+    const { data, error } = await context.supabase.rpc("claim_daily_checkin", {
+      p_ad_session_id: input.adSessionId,
+    });
     if (error) throw new Error(error.message);
     const normalized = normalizeStatus(data);
     const raw = (data && typeof data === "object" ? data : {}) as Partial<ClaimResult>;
