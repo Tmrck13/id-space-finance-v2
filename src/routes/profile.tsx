@@ -1,21 +1,22 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   User, Edit3, CreditCard, Crown, Wallet, Shield, Lock, Bell,
   Globe, Moon, HelpCircle, MessageCircle, FileText, ChevronRight,
-  LogOut, Camera, Copy, Check, QrCode, Star, Sparkles, Settings,
+  LogOut, Camera, Check, QrCode, Star, Sparkles, Settings,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
-import { useSettings, useTap, LANGS } from "@/lib/app-settings";
+import { useSettings, useTap } from "@/lib/app-settings";
 import { useIdpointsBalance } from "@/lib/idpoints-store";
 import { useAccount } from "@/lib/account-store";
-import avatar from "@/assets/avatar.jpg";
+import defaultAvatar from "@/assets/avatar.jpg";
 import { REPUTATION_TIERS, reputationProgress } from "@/lib/membership-progression";
 import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
 import { MemberCardDialog, MemberScannerDialog } from "@/components/idspace/member-card";
 import { memberPayload } from "@/lib/member-card";
 import { usePiAuth } from "@/lib/pi-auth";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/profile")({
   component: ProfilePage,
@@ -31,22 +32,37 @@ export const Route = createFileRoute("/profile")({
   }),
 });
 
-/* Membership levels in order */
-const MEMBERSHIP_LEVELS: string[] = REPUTATION_TIERS.map(tier => tier.name);
+const MEMBERSHIP_LEVELS: string[] = REPUTATION_TIERS.map((tier) => tier.name);
 const LEVEL_COLORS: Record<string, string> = {
-  Explorer: "#56FF76", Pioneer: "#8AE8A2", Builder: "#FFD76A",
-  Visionary: "#E5E4E2", Legend: "#FFD76A",
+  Explorer: "#56FF76",
+  Pioneer: "#8AE8A2",
+  Builder: "#FFD76A",
+  Visionary: "#E5E4E2",
+  Legend: "#FFD76A",
 };
 
-/**
- * Shape/placeholder only. These values are NEVER shown as a real user: when a
- * session exists every field below is overwritten from `useAccount()` (Supabase
- * profile + ledger-backed wallet). When nobody is signed in the UI shows the
- * neutral guest values.
- */
-const DEMO_USER = {
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const AVATAR_BUCKET = "avatars";
+
+interface UserProfileView {
+  name: string;
+  username: string;
+  bio: string;
+  memberId: string;
+  walletAddress: string;
+  fullWallet: string;
+  membership: string;
+  level: number;
+  rank: string;
+  registeredAt: string;
+  piBalance: string;
+  avatarUrl: string;
+}
+
+const DEMO_USER: UserProfileView = {
   name: "Guest",
   username: "—",
+  bio: "Pi Pioneer · Islamic Finance Enthusiast",
   memberId: "—",
   walletAddress: "—",
   fullWallet: "",
@@ -55,85 +71,283 @@ const DEMO_USER = {
   rank: "Member",
   registeredAt: "—",
   piBalance: "0.00000000",
+  avatarUrl: defaultAvatar,
 };
 
 type Section = "overview" | "edit" | "card" | "membership" | "wallet" | "security" | "help" | "about";
+
+function formatDate(value?: string | null): string {
+  if (!value || value === "—") return "—";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString();
+}
+
+function getExt(file: File): string {
+  const fromName = file.name.split(".").pop()?.toLowerCase();
+  if (fromName && ["jpg", "jpeg", "png", "webp"].includes(fromName)) return fromName;
+  if (file.type === "image/png") return "png";
+  if (file.type === "image/webp") return "webp";
+  return "jpg";
+}
 
 function ProfilePage() {
   const { t } = useSettings();
   const tap = useTap();
   const { balance: localBalance } = useIdpointsBalance();
-  const account = useAccount();
+  const account = useAccount() as ReturnType<typeof useAccount> & {
+    bio?: string;
+    avatarUrl?: string;
+    registeredAt?: string;
+    walletAddress?: string;
+    refresh?: () => Promise<void> | void;
+  };
+  const { user: piUser, signOut: piSignOut } = usePiAuth() as ReturnType<typeof usePiAuth> & {
+    signOut?: () => Promise<void> | void;
+  };
+
   const [section, setSection] = useState<Section>("overview");
   const [editName, setEditName] = useState<string | null>(null);
+  const [editUsername, setEditUsername] = useState<string | null>(null);
+  const [editBio, setEditBio] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const reputationReady = account.signedIn && !account.loading && !account.error;
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
-  // Real identity wins over the placeholder shape whenever a session exists.
-  const user = account.signedIn
+
+  const user: UserProfileView = account.signedIn
     ? {
         ...DEMO_USER,
         name: editName ?? account.displayName,
-        username: account.username ? `@${account.username}` : "—",
+        username: editUsername ?? (account.username ? `@${account.username}` : "—"),
+        bio: editBio ?? account.bio ?? DEMO_USER.bio,
         memberId: account.memberId ?? "—",
+        walletAddress: account.walletAddress ?? "—",
+        registeredAt: account.registeredAt ?? "—",
         membership: REPUTATION_TIERS[progression.current]!.name,
         level: progression.current + 1,
         piBalance: !account.error && !account.loading ? account.piBalance.toFixed(8) : "Unavailable",
+        avatarUrl: avatarUrl ?? account.avatarUrl ?? defaultAvatar,
       }
-    : { ...DEMO_USER, name: editName ?? DEMO_USER.name, piBalance: "Unavailable" };
+    : {
+        ...DEMO_USER,
+        name: editName ?? DEMO_USER.name,
+        username: editUsername ?? DEMO_USER.username,
+        bio: editBio ?? DEMO_USER.bio,
+        piBalance: "Unavailable",
+        avatarUrl: avatarUrl ?? defaultAvatar,
+      };
+
   const balance = account.signedIn ? account.idpointsBalance : localBalance;
+
+  const handleAvatarUpload = async (file?: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Pilih file gambar (JPG, PNG, atau WebP).");
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.error("Ukuran foto maksimal 2 MB.");
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setAvatarUrl(previewUrl);
+    setUploadingAvatar(true);
+
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData.user?.id ?? piUser?.uid;
+      if (!uid) {
+        toast.info("Preview foto aktif. Masuk untuk menyimpan permanen ke akun.");
+        return;
+      }
+
+      const ext = getExt(file);
+      const path = `${uid}/avatar.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from(AVATAR_BUCKET)
+        .upload(path, file, { upsert: true, contentType: file.type });
+
+      if (uploadError) throw uploadError;
+
+      const { data: pub } = supabase.storage.from(AVATAR_BUCKET).getPublicUrl(path);
+      const finalUrl = `${pub.publicUrl}?v=${Date.now()}`;
+
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({ avatar_url: finalUrl, updated_at: new Date().toISOString() })
+        .eq("id", uid);
+
+      if (profileError) throw profileError;
+
+      setAvatarUrl(finalUrl);
+      await account.refresh?.();
+      toast.success("Foto profil berhasil diperbarui.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal mengunggah foto profil.";
+      toast.error(msg);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleSaveProfile = async (payload: { name: string; username: string; bio: string }) => {
+    const cleanName = payload.name.trim() || DEMO_USER.name;
+    const cleanUsername = payload.username.replace(/^@+/, "").trim();
+    const cleanBio = payload.bio.trim();
+
+    setEditName(cleanName);
+    setEditUsername(cleanUsername ? `@${cleanUsername}` : "—");
+    setEditBio(cleanBio);
+
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const uid = authData.user?.id ?? piUser?.uid;
+      if (uid) {
+        const { error } = await supabase
+          .from("profiles")
+          .update({
+            display_name: cleanName,
+            username: cleanUsername || null,
+            bio: cleanBio,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", uid);
+        if (error) throw error;
+        await account.refresh?.();
+      }
+      toast.success(`${t("common.success")} — Profile updated`);
+      setSection("overview");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal menyimpan profil.";
+      toast.error(msg);
+    }
+  };
+
+  const handleLogout = async () => {
+    tap();
+    try {
+      await piSignOut?.();
+      await supabase.auth.signOut();
+      setEditName(null);
+      setEditUsername(null);
+      setEditBio(null);
+      setAvatarUrl(null);
+      toast.success("Signed out.");
+    } catch {
+      toast.error("Gagal keluar dari sesi.");
+    }
+  };
 
   const renderSection = () => {
     switch (section) {
-      case "edit": return <EditProfile name={user.name} setName={setEditName} onBack={() => setSection("overview")} />;
-      case "card": return <IslamicCard user={user} balance={balance} onBack={() => setSection("overview")} />;
-      case "membership": return <MembershipSection user={user} balance={balance} ready={reputationReady} onBack={() => setSection("overview")} />;
-      case "wallet": return <WalletSection user={user} balance={balance} onBack={() => setSection("overview")} />;
-      case "security": return <SecuritySection onBack={() => setSection("overview")} />;
-      case "help": return <HelpSection onBack={() => setSection("overview")} />;
-      case "about": return <AboutSection onBack={() => setSection("overview")} />;
-      default: return (
-        <Overview
-          user={user}
-          balance={balance}
-          t={t}
-          tap={tap}
-          onSection={setSection}
-        />
-      );
+      case "edit":
+        return (
+          <EditProfile
+            user={user}
+            uploadingAvatar={uploadingAvatar}
+            onPickAvatar={() => fileInputRef.current?.click()}
+            onSave={handleSaveProfile}
+            onBack={() => setSection("overview")}
+          />
+        );
+      case "card":
+        return <IslamicCard user={user} balance={balance} onBack={() => setSection("overview")} />;
+      case "membership":
+        return <MembershipSection user={user} balance={balance} ready={reputationReady} onBack={() => setSection("overview")} />;
+      case "wallet":
+        return <WalletSection user={user} balance={balance} onBack={() => setSection("overview")} />;
+      case "security":
+        return <SecuritySection onBack={() => setSection("overview")} />;
+      case "help":
+        return <HelpSection onBack={() => setSection("overview")} />;
+      case "about":
+        return <AboutSection onBack={() => setSection("overview")} />;
+      default:
+        return (
+          <Overview
+            user={user}
+            balance={balance}
+            uploadingAvatar={uploadingAvatar}
+            t={t}
+            tap={tap}
+            onPickAvatar={() => fileInputRef.current?.click()}
+            onSection={setSection}
+            onLogout={handleLogout}
+          />
+        );
     }
   };
 
   return (
     <AppShell active="Profile">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          void handleAvatarUpload(e.target.files?.[0]);
+          e.currentTarget.value = "";
+        }}
+      />
       <div className="mx-auto max-w-2xl">{renderSection()}</div>
     </AppShell>
   );
 }
 
 /* ---- Overview ---- */
-function Overview({ user, balance, t, tap, onSection }: {
-  user: typeof DEMO_USER & { name: string };
+function Overview({
+  user,
+  balance,
+  uploadingAvatar,
+  t,
+  tap,
+  onPickAvatar,
+  onSection,
+  onLogout,
+}: {
+  user: UserProfileView;
   balance: number;
+  uploadingAvatar: boolean;
   t: (k: string) => string;
   tap: () => void;
+  onPickAvatar: () => void;
   onSection: (s: Section) => void;
+  onLogout: () => Promise<void>;
 }) {
   const idrValue = Math.floor(balance / 9);
   const memberColor = LEVEL_COLORS[user.membership] ?? "#FFD76A";
 
   return (
     <>
-      {/* Avatar / hero */}
       <div className="glass-card p-6 text-center mb-4">
         <div className="relative inline-block">
-          <div className="anim-pulse-glow rounded-full p-[3px]"
-            style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76)` }}>
-            <img src={avatar} alt={user.name} className="h-24 w-24 rounded-full object-cover" />
+          <div
+            className="anim-pulse-glow rounded-full p-[3px]"
+            style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76)` }}
+          >
+            <img
+              src={user.avatarUrl}
+              alt={user.name}
+              onError={(e) => {
+                e.currentTarget.src = defaultAvatar;
+              }}
+              className="h-24 w-24 rounded-full object-cover"
+            />
           </div>
           <button
-            onClick={() => { tap(); toast(t("toast.comingSoon")); }}
-            className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full transition active:scale-90"
+            type="button"
+            disabled={uploadingAvatar}
+            aria-label={t("profile.editPhoto")}
+            onClick={() => {
+              tap();
+              onPickAvatar();
+            }}
+            className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full transition active:scale-90 disabled:opacity-60"
             style={{ background: memberColor, border: "2px solid #050806" }}
           >
             <Camera className="h-3.5 w-3.5 text-black" />
@@ -141,6 +355,7 @@ function Overview({ user, balance, t, tap, onSection }: {
         </div>
         <h1 className="mt-3 text-xl font-semibold text-white">{user.name}</h1>
         <p className="text-xs text-emerald-200/60">{user.username}</p>
+        {user.bio && <p className="mt-1 text-xs text-emerald-100/70">{user.bio}</p>}
         <div className="mt-2 flex items-center justify-center gap-2">
           <Crown className="h-4 w-4" style={{ color: memberColor }} />
           <span className="text-sm font-medium" style={{ color: memberColor }}>
@@ -159,7 +374,11 @@ function Overview({ user, balance, t, tap, onSection }: {
           </div>
         </div>
         <button
-          onClick={() => { tap(); onSection("edit"); }}
+          type="button"
+          onClick={() => {
+            tap();
+            onSection("edit");
+          }}
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-black transition active:scale-95"
           style={{ background: `linear-gradient(90deg, ${memberColor}, #56FF76)` }}
         >
@@ -168,16 +387,14 @@ function Overview({ user, balance, t, tap, onSection }: {
         </button>
       </div>
 
-      {/* Profile info */}
       <div className="glass-card p-4 mb-4 space-y-2">
         <SectionTitle icon={<User className="h-4 w-4" />} title={t("profile.title")} />
         <InfoRow label={t("profile.memberId")} value={user.memberId} />
-        <InfoRow label={t("profile.registered")} value={new Date(user.registeredAt).toLocaleDateString()} />
+        <InfoRow label={t("profile.registered")} value={formatDate(user.registeredAt)} />
         <InfoRow label={t("profile.membership")} value={user.membership} valueColor={memberColor} />
         <InfoRow label={t("profile.level")} value={`${user.level} — ${user.rank}`} />
       </div>
 
-      {/* Quick actions */}
       <div className="glass-card p-4 mb-4">
         <SectionTitle icon={<Sparkles className="h-4 w-4" />} title="Quick Access" />
         <div className="grid grid-cols-2 gap-2">
@@ -188,13 +405,19 @@ function Overview({ user, balance, t, tap, onSection }: {
             { icon: <Shield className="h-5 w-5" />, label: t("profile.security"), section: "security" as Section },
           ].map((item) => (
             <button
+              type="button"
               key={item.label}
-              onClick={() => { tap(); onSection(item.section); }}
+              onClick={() => {
+                tap();
+                onSection(item.section);
+              }}
               className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white transition hover:-translate-y-0.5 active:scale-[.98]"
               style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}
             >
-              <span className="grid h-9 w-9 place-items-center rounded-lg"
-                style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}>
+              <span
+                className="grid h-9 w-9 place-items-center rounded-lg"
+                style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}
+              >
                 <span style={{ color: "#56FF76" }}>{item.icon}</span>
               </span>
               <span className="flex-1 text-left text-xs">{item.label}</span>
@@ -204,28 +427,22 @@ function Overview({ user, balance, t, tap, onSection }: {
         </div>
       </div>
 
-      {/* Settings & Legal */}
       <div className="glass-card p-4 mb-4">
         <SectionTitle icon={<Settings className="h-4 w-4" />} title="Settings & Legal" />
         <div className="space-y-2">
-          <MenuRow icon={<Bell className="h-4 w-4" />} label={t("profile.notificationSettings")}
-            to="/notifications" />
-          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")}
-            onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
-          <MenuRow icon={<Moon className="h-4 w-4" />} label={t("profile.theme")}
-            onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
-          <MenuRow icon={<HelpCircle className="h-4 w-4" />} label={t("profile.help")}
-            onClick={() => { tap(); onSection("help"); }} />
-          <MenuRow icon={<MessageCircle className="h-4 w-4" />} label={t("profile.support")}
-            onClick={() => { tap(); onSection("about"); }} />
+          <MenuRow icon={<Bell className="h-4 w-4" />} label={t("profile.notificationSettings")} to="/notifications" />
+          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")} onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
+          <MenuRow icon={<Moon className="h-4 w-4" />} label={t("profile.theme")} onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
+          <MenuRow icon={<HelpCircle className="h-4 w-4" />} label={t("profile.help")} onClick={() => { tap(); onSection("help"); }} />
+          <MenuRow icon={<MessageCircle className="h-4 w-4" />} label={t("profile.support")} onClick={() => { tap(); onSection("about"); }} />
           <MenuRow icon={<FileText className="h-4 w-4" />} label={t("profile.terms")} to="/terms" />
           <MenuRow icon={<Lock className="h-4 w-4" />} label={t("profile.privacyPolicy")} to="/privacy" />
         </div>
       </div>
 
-      {/* Logout */}
       <button
-        onClick={() => { tap(); toast.success("Signed out (demo)"); }}
+        type="button"
+        onClick={() => void onLogout()}
         className="w-full flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-medium transition active:scale-95 mb-4"
         style={{ background: "rgba(30,10,10,.8)", border: "1px solid rgba(255,118,118,.3)", color: "#FF9F9F" }}
       >
@@ -237,18 +454,34 @@ function Overview({ user, balance, t, tap, onSection }: {
 }
 
 /* ---- Edit Profile ---- */
-function EditProfile({ name, setName, onBack }: { name: string; setName: (n: string) => void; onBack: () => void }) {
+function EditProfile({
+  user,
+  uploadingAvatar,
+  onPickAvatar,
+  onSave,
+  onBack,
+}: {
+  user: UserProfileView;
+  uploadingAvatar: boolean;
+  onPickAvatar: () => void;
+  onSave: (payload: { name: string; username: string; bio: string }) => Promise<void>;
+  onBack: () => void;
+}) {
   const { t } = useSettings();
   const tap = useTap();
-  const [localName, setLocalName] = useState(name);
-  const [localUsername, setLocalUsername] = useState("");
-  const [localBio, setLocalBio] = useState("Pi Pioneer · Islamic Finance Enthusiast");
+  const [localName, setLocalName] = useState(user.name);
+  const [localUsername, setLocalUsername] = useState(user.username === "—" ? "" : user.username.replace(/^@/, ""));
+  const [localBio, setLocalBio] = useState(user.bio);
+  const [saving, setSaving] = useState(false);
 
-  const save = () => {
+  const save = async () => {
     tap();
-    setName(localName);
-    toast.success(t("common.success") + " — Profile updated");
-    onBack();
+    setSaving(true);
+    try {
+      await onSave({ name: localName, username: localUsername, bio: localBio });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -257,27 +490,46 @@ function EditProfile({ name, setName, onBack }: { name: string; setName: (n: str
       <div className="glass-card p-5 space-y-4">
         <div className="text-center">
           <div className="relative inline-block">
-            <img src={avatar} alt="Avatar" className="h-20 w-20 rounded-full object-cover border-2"
-              style={{ borderColor: "#FFD76A" }} />
+            <img
+              src={user.avatarUrl}
+              alt="Avatar"
+              onError={(e) => {
+                e.currentTarget.src = defaultAvatar;
+              }}
+              className="h-20 w-20 rounded-full object-cover border-2"
+              style={{ borderColor: "#FFD76A" }}
+            />
             <button
-              onClick={() => { tap(); toast(t("toast.comingSoon")); }}
-              className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full"
+              type="button"
+              disabled={uploadingAvatar}
+              aria-label={t("profile.editPhoto")}
+              onClick={() => {
+                tap();
+                onPickAvatar();
+              }}
+              className="absolute bottom-0 right-0 grid h-7 w-7 place-items-center rounded-full disabled:opacity-60"
               style={{ background: "#FFD76A", border: "2px solid #050806" }}
             >
               <Camera className="h-3.5 w-3.5 text-black" />
             </button>
           </div>
-          <p className="mt-2 text-xs gold-text">{t("profile.editPhoto")}</p>
+          <p className="mt-2 text-xs gold-text">
+            {uploadingAvatar ? "Mengunggah foto..." : t("profile.editPhoto")}
+          </p>
         </div>
 
         <Field label="Full Name" value={localName} onChange={setLocalName} />
         <Field label="Username" value={localUsername} onChange={setLocalUsername} prefix="@" />
         <Field label="Bio" value={localBio} onChange={setLocalBio} multiline />
 
-        <button onClick={save}
-          className="w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95"
-          style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
-          {t("profile.saveChanges")}
+        <button
+          type="button"
+          disabled={saving || uploadingAvatar}
+          onClick={() => void save()}
+          className="w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95 disabled:opacity-60"
+          style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
+        >
+          {saving ? "Menyimpan..." : t("profile.saveChanges")}
         </button>
       </div>
     </>
@@ -285,9 +537,8 @@ function EditProfile({ name, setName, onBack }: { name: string; setName: (n: str
 }
 
 /* ---- Islamic Profile Card ---- */
-function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balance: number; onBack: () => void }) {
+function IslamicCard({ user, balance, onBack }: { user: UserProfileView; balance: number; onBack: () => void }) {
   const { t } = useSettings();
-  const tap = useTap();
   const memberColor = LEVEL_COLORS[user.membership] ?? "#FFD76A";
   const { user: piUser } = usePiAuth();
   const [cardOpen, setCardOpen] = useState(false);
@@ -295,40 +546,45 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const uid = piUser?.uid ?? (user.memberId !== "—" ? user.memberId : "");
   const username = piUser?.username ?? user.username.replace(/^@/, "");
+
   useEffect(() => {
-    let alive = true; setQrUrl(null);
-    if (uid && username !== "—") void import("qrcode").then(qr => qr.toDataURL(memberPayload(uid, username), { width: 240, margin: 4 })).then(url => { if (alive) setQrUrl(url); }).catch(() => {});
-    return () => { alive = false; };
+    let alive = true;
+    setQrUrl(null);
+    if (uid && username !== "—") {
+      void import("qrcode")
+        .then((qr) => qr.toDataURL(memberPayload(uid, username), { width: 240, margin: 4 }))
+        .then((url) => {
+          if (alive) setQrUrl(url);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+    };
   }, [uid, username]);
 
   return (
     <>
       <BackHeader title={t("profile.islamicCard")} onBack={onBack} />
-      {/* The Card */}
-      <div className="rounded-2xl p-[1.5px] mb-4 anim-pulse-glow"
-        style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76, ${memberColor})` }}>
-        <div className="rounded-[18px] p-5 relative overflow-hidden"
-          style={{ background: "linear-gradient(160deg, #0B1A12, #050806)" }}>
-          {/* Islamic pattern overlay */}
-          <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-[.04]" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <pattern id="card-pat" width="60" height="60" patternUnits="userSpaceOnUse">
-                <path d="M30 0 L60 30 L30 60 L0 30 Z M30 8 L52 30 L30 52 L8 30 Z" fill="none" stroke="#FFD76A" strokeWidth="0.8" />
-                <circle cx="30" cy="30" r="3" fill="#FFD76A" />
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#card-pat)" />
-          </svg>
-
-          {/* Bismillah */}
+      <div
+        className="rounded-2xl p-[1.5px] mb-4 anim-pulse-glow"
+        style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76, ${memberColor})` }}
+      >
+        <div className="rounded-[18px] p-5 relative overflow-hidden" style={{ background: "linear-gradient(160deg, #0B1A12, #050806)" }}>
           <div className="text-center mb-4 font-[Amiri] text-lg" style={{ color: memberColor }} dir="rtl">
             بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
           </div>
 
           <div className="flex items-center gap-4 mb-4">
-            <div className="rounded-full p-[2px]"
-              style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76)` }}>
-              <img src={avatar} alt={user.name} className="h-16 w-16 rounded-full object-cover" />
+            <div className="rounded-full p-[2px]" style={{ background: `linear-gradient(135deg, ${memberColor}, #56FF76)` }}>
+              <img
+                src={user.avatarUrl}
+                alt={user.name}
+                onError={(e) => {
+                  e.currentTarget.src = defaultAvatar;
+                }}
+                className="h-16 w-16 rounded-full object-cover"
+              />
             </div>
             <div className="flex-1">
               <div className="text-lg font-semibold text-white">{user.name}</div>
@@ -340,81 +596,121 @@ function IslamicCard({ user, balance, onBack }: { user: typeof DEMO_USER; balanc
                 </span>
               </div>
             </div>
-            {qrUrl && <img src={qrUrl} alt="QR Code" width={72} height={72} className="h-[72px] w-[72px] shrink-0 rounded-lg"
-              style={{ border: `1px solid ${memberColor}40` }} />}
+            {qrUrl && (
+              <img
+                src={qrUrl}
+                alt="QR Code"
+                width={72}
+                height={72}
+                className="h-[72px] w-[72px] shrink-0 rounded-lg"
+                style={{ border: `1px solid ${memberColor}40` }}
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-xs mb-3">
             <CardField label="Member ID" value={user.memberId} color={memberColor} />
             <CardField label="Level" value={`${user.level} · ${user.rank}`} color="#56FF76" />
             <CardField label="IDPoints" value={balance.toLocaleString()} color={memberColor} />
-            <CardField label="Registered" value={new Date(user.registeredAt).toLocaleDateString()} color="#56FF76" />
+            <CardField label="Registered" value={formatDate(user.registeredAt)} color="#56FF76" />
           </div>
 
-          <div className="rounded-lg px-3 py-2 text-[10px] font-mono text-emerald-100/60 flex items-center justify-between"
-            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}>
+          <div
+            className="rounded-lg px-3 py-2 text-[10px] font-mono text-emerald-100/60 flex items-center justify-between"
+            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}
+          >
             <span>Wallet: {user.walletAddress}</span>
             <span className="gold-text">ID·SPACE FINANCE</span>
           </div>
 
-          {/* Stars for membership tier */}
           <div className="mt-3 flex justify-center gap-1">
-            {Array.from({ length: MEMBERSHIP_LEVELS.indexOf(user.membership) + 1 }).map((_, i) => (
+            {Array.from({ length: Math.max(1, MEMBERSHIP_LEVELS.indexOf(user.membership) + 1) }).map((_, i) => (
               <Star key={i} className="h-3 w-3 fill-current" style={{ color: memberColor }} />
             ))}
           </div>
         </div>
       </div>
 
-      <button type="button" disabled={!qrUrl} onClick={() => setCardOpen(true)}
+      <button
+        type="button"
+        disabled={!qrUrl}
+        onClick={() => setCardOpen(true)}
         className="relative z-10 w-full rounded-xl py-3 text-sm font-bold text-black transition active:scale-95 disabled:opacity-50"
-        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}>
+        style={{ background: "linear-gradient(90deg,#FFD76A,#56FF76)" }}
+      >
         <QrCode className="inline h-4 w-4 mr-2" />Unduh PNG
       </button>
       {!uid && <p className="mt-2 text-xs text-emerald-100/70">Masuk untuk menyiapkan ID Card.</p>}
-      <button className="mt-3 w-full rounded-xl gold-border py-3 gold-text" onClick={() => setScannerOpen(true)}>Scan QR / Pilih dari Galeri</button>
-      <MemberCardDialog open={cardOpen} onOpenChange={setCardOpen} uid={uid} username={username}/>
-      <MemberScannerDialog open={scannerOpen} onOpenChange={setScannerOpen}/>
-
+      <button type="button" className="mt-3 w-full rounded-xl gold-border py-3 gold-text" onClick={() => setScannerOpen(true)}>
+        Scan QR / Pilih dari Galeri
+      </button>
+      <MemberCardDialog open={cardOpen} onOpenChange={setCardOpen} uid={uid} username={username} />
+      <MemberScannerDialog open={scannerOpen} onOpenChange={setScannerOpen} />
     </>
   );
 }
 
 /* ---- Membership Section ---- */
-function MembershipSection({ user, balance, ready, onBack }: { user: typeof DEMO_USER; balance: number; ready: boolean; onBack: () => void }) {
+function MembershipSection({ user, balance, ready, onBack }: { user: UserProfileView; balance: number; ready: boolean; onBack: () => void }) {
   const { t } = useSettings();
   const growth = reputationProgress(ready ? balance : 0);
-  return <>
-    <BackHeader title={t("profile.membership")} onBack={onBack} />
-    <div className="glass-card mb-4 space-y-3 p-5 text-center">
-      <Crown className="mx-auto h-10 w-10 gold-text"/>
-      <div className="text-xl font-semibold text-white">{ready ? `${user.membership} Member` : "Progres belum tersedia"}</div>
-      <div className="text-sm text-emerald-100/70">{ready ? `${growth.points.toLocaleString("id-ID")} poin reputasi · IDPoints terverifikasi` : "Memerlukan saldo IDPoints akun terverifikasi."}</div>
-      <div className="flex justify-between text-xs gold-text"><span>Pertumbuhan reputasi</span><span>{ready ? `${Math.floor(growth.percent)}%` : "—"}</span></div>
-      <div role="progressbar" aria-label="Pertumbuhan reputasi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ready ? Math.floor(growth.percent) : 0} aria-valuetext={ready ? `${Math.floor(growth.percent)}%` : "Belum tersedia"} className="h-2 overflow-hidden rounded-full bg-emerald-100/10">
-        <div className="h-full rounded-full" style={{ width: `${ready ? growth.percent : 0}%`, background: "linear-gradient(90deg,#56FF76,#FFD76A)" }}/>
+  return (
+    <>
+      <BackHeader title={t("profile.membership")} onBack={onBack} />
+      <div className="glass-card mb-4 space-y-3 p-5 text-center">
+        <Crown className="mx-auto h-10 w-10 gold-text" />
+        <div className="text-xl font-semibold text-white">{ready ? `${user.membership} Member` : "Progres belum tersedia"}</div>
+        <div className="text-sm text-emerald-100/70">
+          {ready ? `${growth.points.toLocaleString("id-ID")} poin reputasi · IDPoints terverifikasi` : "Memerlukan saldo IDPoints akun terverifikasi."}
+        </div>
+        <div className="flex justify-between text-xs gold-text">
+          <span>Pertumbuhan reputasi</span>
+          <span>{ready ? `${Math.floor(growth.percent)}%` : "—"}</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Pertumbuhan reputasi"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={ready ? Math.floor(growth.percent) : 0}
+          aria-valuetext={ready ? `${Math.floor(growth.percent)}%` : "Belum tersedia"}
+          className="h-2 overflow-hidden rounded-full bg-emerald-100/10"
+        >
+          <div className="h-full rounded-full" style={{ width: `${ready ? growth.percent : 0}%`, background: "linear-gradient(90deg,#56FF76,#FFD76A)" }} />
+        </div>
+        {ready && (
+          <p className="text-xs text-emerald-100/70">
+            {growth.evaluationPending
+              ? "Ambang Legend tercapai · Menunggu evaluasi"
+              : `Menuju ${growth.next?.name ?? "Legend"}: ${growth.next?.threshold.toLocaleString("id-ID") ?? "50.000"} poin`}
+          </p>
+        )}
+        <p className="text-[10px] text-emerald-100/50">0 / 1.000 / 5.000 / 15.000 / 50.000 · Legend memerlukan evaluasi. Indikator tidak mengubah hak akun.</p>
       </div>
-      {ready && <p className="text-xs text-emerald-100/70">{growth.evaluationPending ? "Ambang Legend tercapai · Menunggu evaluasi" : `Menuju ${growth.next?.name ?? "Legend"}: ${growth.next?.threshold.toLocaleString("id-ID") ?? "50.000"} poin`}</p>}
-      <p className="text-[10px] text-emerald-100/50">0 / 1.000 / 5.000 / 15.000 / 50.000 · Legend memerlukan evaluasi. Indikator tidak mengubah hak akun.</p>
-    </div>
-    <div className="glass-card p-4 mb-4">
-      <SectionTitle icon={<Crown className="h-4 w-4" />} title="Membership Tiers" />
-      <div className="space-y-2">{REPUTATION_TIERS.map((tier, i) => {
-        const active = ready && i <= growth.current;
-        return <div key={tier.name} className="flex min-w-0 items-center gap-3 rounded-xl gold-border bg-black/20 p-3">
-          {active ? <Check className="h-4 w-4 shrink-0 text-emerald-300"/> : <Lock className="h-4 w-4 shrink-0 text-emerald-100/40"/>}
-          <div className="min-w-0 flex-1"><div className="text-sm gold-text">{tier.name}</div><div aria-label={`${i + 1} bintang`} className="gold-text">{"★".repeat(i + 1)}</div></div>
-          <span className="shrink-0 text-xs text-emerald-100/70">{active ? "Aktif" : "Terkunci"}</span>
-        </div>;
-      })}</div>
-    </div>
-  </>;
+      <div className="glass-card p-4 mb-4">
+        <SectionTitle icon={<Crown className="h-4 w-4" />} title="Membership Tiers" />
+        <div className="space-y-2">
+          {REPUTATION_TIERS.map((tier, i) => {
+            const active = ready && i <= growth.current;
+            return (
+              <div key={tier.name} className="flex min-w-0 items-center gap-3 rounded-xl gold-border bg-black/20 p-3">
+                {active ? <Check className="h-4 w-4 shrink-0 text-emerald-300" /> : <Lock className="h-4 w-4 shrink-0 text-emerald-100/40" />}
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm gold-text">{tier.name}</div>
+                  <div aria-label={`${i + 1} bintang`} className="gold-text">{"★".repeat(i + 1)}</div>
+                </div>
+                <span className="shrink-0 text-xs text-emerald-100/70">{active ? "Aktif" : "Terkunci"}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
 }
 
 /* ---- Pi Wallet Section ---- */
-function WalletSection({ user, balance, onBack }: {
-  user: typeof DEMO_USER; balance: number; onBack: () => void;
-}) {
+function WalletSection({ user, balance, onBack }: { user: UserProfileView; balance: number; onBack: () => void }) {
   const { t } = useSettings();
   return (
     <>
@@ -430,8 +726,7 @@ function WalletSection({ user, balance, onBack }: {
           <div className="text-3xl font-mono font-bold text-white">{balance.toLocaleString()} IDP</div>
           <div className="mt-1 text-xs text-emerald-100/50">≈ Rp{Math.floor(balance / 9).toLocaleString()}</div>
         </div>
-        <PiWalletAddress/>
-
+        <PiWalletAddress />
       </div>
     </>
   );
@@ -453,11 +748,17 @@ function SecuritySection({ onBack }: { onBack: () => void }) {
       <BackHeader title={t("profile.security")} onBack={onBack} />
       <div className="glass-card p-4 space-y-2">
         {options.map((o) => (
-          <button key={o.label} onClick={() => { tap(); toast(t("toast.comingSoon")); }}
+          <button
+            type="button"
+            key={o.label}
+            onClick={() => {
+              tap();
+              toast(t("toast.comingSoon"));
+            }}
             className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white transition hover:-translate-y-0.5"
-            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}>
-            <span className="grid h-9 w-9 place-items-center rounded-lg"
-              style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}>
+            style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}
+          >
+            <span className="grid h-9 w-9 place-items-center rounded-lg" style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}>
               <span style={{ color: "#56FF76" }}>{o.icon}</span>
             </span>
             <span className="flex-1 text-left">{o.label}</span>
@@ -484,7 +785,9 @@ function HelpSection({ onBack }: { onBack: () => void }) {
     <>
       <BackHeader title={t("profile.help")} onBack={onBack} />
       <div className="space-y-2">
-        {faqs.map((faq, i) => <FAQItem key={i} q={faq.q} a={faq.a} />)}
+        {faqs.map((faq, i) => (
+          <FAQItem key={i} q={faq.q} a={faq.a} />
+        ))}
       </div>
     </>
   );
@@ -495,8 +798,14 @@ function FAQItem({ q, a }: { q: string; a: string }) {
   const tap = useTap();
   return (
     <div className="glass-card overflow-hidden">
-      <button onClick={() => { tap(); setOpen((v) => !v); }}
-        className="w-full flex items-center justify-between px-4 py-3 text-sm text-white text-left">
+      <button
+        type="button"
+        onClick={() => {
+          tap();
+          setOpen((v) => !v);
+        }}
+        className="w-full flex items-center justify-between px-4 py-3 text-sm text-white text-left"
+      >
         <span className="font-medium pr-3">{q}</span>
         <ChevronRight className="h-4 w-4 shrink-0 transition-transform" style={{ color: "#FFD76A", transform: open ? "rotate(90deg)" : "none" }} />
       </button>
@@ -520,26 +829,12 @@ function AboutSection({ onBack }: { onBack: () => void }) {
         <div className="mt-3 font-[Amiri] text-lg" style={{ color: "#FFD76A" }} dir="rtl">
           بِسْمِ ٱللَّٰهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
         </div>
-        <div className="mt-3 text-xs text-emerald-100/50">
-          Developed by Indonesia Digital Pioneer (IDPI)
-        </div>
+        <div className="mt-3 text-xs text-emerald-100/50">Developed by Indonesia Digital Pioneer (IDPI)</div>
       </div>
       <div className="glass-card p-4 space-y-2">
         {[
-          {
-            label: t("profile.support"),
-            sub: "support.idpi@gmail.com",
-            href: "mailto:support.idpi@gmail.com",
-            external: false,
-            highlight: false,
-          },
-          {
-            label: "Telegram",
-            sub: "IDPI V2 Community",
-            href: "https://t.me/+mVnZftKdX1o0NzI1",
-            external: true,
-            highlight: true,
-          },
+          { label: t("profile.support"), sub: "support.idpi@gmail.com", href: "mailto:support.idpi@gmail.com", external: false, highlight: false },
+          { label: "Telegram", sub: "IDPI V2 Community", href: "https://t.me/+mVnZftKdX1o0NzI1", external: true, highlight: true },
         ].map((item) => (
           <a
             key={item.label}
@@ -551,14 +846,7 @@ function AboutSection({ onBack }: { onBack: () => void }) {
             style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" }}
           >
             <span>{item.label}</span>
-            <span
-              className={
-                item.highlight
-                  ? "text-xs font-bold"
-                  : "text-xs text-emerald-100/50"
-              }
-              style={item.highlight ? { color: "#FFD76A" } : undefined}
-            >
+            <span className={item.highlight ? "text-xs font-bold" : "text-xs text-emerald-100/50"} style={item.highlight ? { color: "#FFD76A" } : undefined}>
               {item.sub}
             </span>
           </a>
@@ -573,9 +861,15 @@ function BackHeader({ title, onBack }: { title: string; onBack: () => void }) {
   const tap = useTap();
   return (
     <div className="mb-4 flex items-center gap-3">
-      <button onClick={() => { tap(); onBack(); }}
+      <button
+        type="button"
+        onClick={() => {
+          tap();
+          onBack();
+        }}
         className="grid h-9 w-9 place-items-center rounded-full glass-card active:scale-90 transition"
-        aria-label="Back">
+        aria-label="Back"
+      >
         <ChevronRight className="h-4 w-4 rotate-180" style={{ color: "#FFD76A" }} />
       </button>
       <h1 className="text-lg font-semibold gold-shimmer">{title}</h1>
@@ -585,65 +879,72 @@ function BackHeader({ title, onBack }: { title: string; onBack: () => void }) {
 
 function InfoRow({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
-    <div className="flex items-center justify-between rounded-lg px-3 py-2"
-      style={{ background: "rgba(5,8,6,.5)", border: "1px solid rgba(255,215,106,.1)" }}>
+    <div className="flex items-center justify-between rounded-lg px-3 py-2" style={{ background: "rgba(5,8,6,.5)", border: "1px solid rgba(255,215,106,.1)" }}>
       <span className="text-xs text-emerald-100/60">{label}</span>
       <span className="text-xs font-medium" style={{ color: valueColor ?? "white" }}>{value}</span>
     </div>
   );
 }
 
-function MenuRow({ icon, label, to, onClick }: {
-  icon: React.ReactNode; label: string; to?: string; onClick?: () => void;
-}) {
+function MenuRow({ icon, label, to, onClick }: { icon: React.ReactNode; label: string; to?: string; onClick?: () => void }) {
   const tap = useTap();
   const cls = "flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm text-white transition hover:-translate-y-0.5 active:scale-[.98]";
   const style = { background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.15)" };
   const inner = (
     <>
-      <span className="grid h-9 w-9 place-items-center rounded-lg"
-        style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}>
+      <span className="grid h-9 w-9 place-items-center rounded-lg" style={{ background: "rgba(11,26,18,.9)", border: "1px solid rgba(255,215,106,.25)" }}>
         <span style={{ color: "#56FF76" }}>{icon}</span>
       </span>
       <span className="flex-1 text-left">{label}</span>
       <ChevronRight className="h-4 w-4 opacity-50" style={{ color: "#FFD76A" }} />
     </>
   );
-  return to
-    ? <Link to={to} onClick={tap} className={cls} style={style}>{inner}</Link>
-    : <button onClick={onClick} className={cls} style={style}>{inner}</button>;
+  return to ? (
+    <Link to={to} onClick={tap} className={cls} style={style}>
+      {inner}
+    </Link>
+  ) : (
+    <button type="button" onClick={onClick} className={cls} style={style}>
+      {inner}
+    </button>
+  );
 }
 
 function CardField({ label, value, color }: { label: string; value: string; color: string }) {
   return (
-    <div className="rounded-lg px-2 py-1.5"
-      style={{ background: "rgba(5,8,6,.5)", border: `1px solid ${color}20` }}>
+    <div className="rounded-lg px-2 py-1.5" style={{ background: "rgba(5,8,6,.5)", border: `1px solid ${color}20` }}>
       <div className="text-[9px] uppercase tracking-widest opacity-50">{label}</div>
       <div className="text-[11px] font-medium" style={{ color }}>{value}</div>
     </div>
   );
 }
 
-function Field({ label, value, onChange, prefix, multiline }: {
-  label: string; value: string; onChange: (v: string) => void; prefix?: string; multiline?: boolean;
+function Field({
+  label,
+  value,
+  onChange,
+  prefix,
+  multiline,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  prefix?: string;
+  multiline?: boolean;
 }) {
   return (
     <div>
       <label className="block text-[11px] uppercase tracking-widest gold-text mb-1">{label}</label>
-      <div className="flex items-center rounded-xl overflow-hidden"
-        style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}>
+      <div className="flex items-center rounded-xl overflow-hidden" style={{ background: "rgba(5,8,6,.6)", border: "1px solid rgba(255,215,106,.25)" }}>
         {prefix && <span className="pl-3 text-sm text-emerald-100/50">{prefix}</span>}
         {multiline ? (
-          <textarea value={value} onChange={(e) => onChange(e.target.value)} rows={2}
-            className="w-full bg-transparent px-3 py-2.5 text-sm text-white outline-none resize-none" />
+          <textarea value={value} onChange={(e) => onChange(e.target.value)} rows={2} className="w-full bg-transparent px-3 py-2.5 text-sm text-white outline-none resize-none" />
         ) : (
-          <input value={value} onChange={(e) => onChange(e.target.value)}
-            className="w-full bg-transparent px-3 py-2.5 text-sm text-white outline-none" />
+          <input value={value} onChange={(e) => onChange(e.target.value)} className="w-full bg-transparent px-3 py-2.5 text-sm text-white outline-none" />
         )}
       </div>
     </div>
   );
 }
 
-// Suppress unused import warning
 void GoldRing;
