@@ -45,6 +45,9 @@ const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_BUCKET = "avatars";
 const IDP_PER_IDR = 9;
 
+const GUEST_AVATAR_KEY = "idspace_mainnet_guest_avatar_v1";
+const GUEST_PROFILE_KEY = "idspace_mainnet_guest_profile_v1";
+
 const EXPECTED_PI_NETWORK = "Pi Mainnet";
 const EXPECTED_PI_API_URL = "https://api.minepi.com/v2";
 const EXPECTED_PI_HORIZON_URL = "https://api.mainnet.minepi.com";
@@ -107,6 +110,66 @@ const EMPTY_OVERRIDES: ProfileOverrides = {
   avatarUrl: null,
 };
 
+function readGuestOverrides(): ProfileOverrides {
+  if (typeof window === "undefined") return EMPTY_OVERRIDES;
+  try {
+    const rawProfile = window.localStorage.getItem(GUEST_PROFILE_KEY);
+    const savedAvatar = window.localStorage.getItem(GUEST_AVATAR_KEY);
+    const parsed = rawProfile
+      ? (JSON.parse(rawProfile) as Partial<Pick<ProfileOverrides, "name" | "username" | "bio">>)
+      : null;
+
+    return {
+      name: typeof parsed?.name === "string" ? parsed.name : null,
+      username: typeof parsed?.username === "string" ? parsed.username : null,
+      bio: typeof parsed?.bio === "string" ? parsed.bio : null,
+      avatarUrl: savedAvatar && savedAvatar.trim() ? savedAvatar : null,
+    };
+  } catch {
+    return EMPTY_OVERRIDES;
+  }
+}
+
+function writeGuestProfile(payload: { name: string; username: string; bio: string }): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(payload));
+  } catch {
+    // Abaikan jika kuota localStorage penuh
+  }
+}
+
+function writeGuestAvatar(dataUrl: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(GUEST_AVATAR_KEY, dataUrl);
+  } catch {
+    // Abaikan jika kuota localStorage penuh atau ukuran melebihi batas
+  }
+}
+
+function clearGuestStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(GUEST_AVATAR_KEY);
+    window.localStorage.removeItem(GUEST_PROFILE_KEY);
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Gagal membaca file gambar."));
+    };
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.readAsDataURL(file);
+  });
+}
+
 function formatDate(value?: string | null): string {
   if (!value || value === "—") return "—";
   const parsed = new Date(value);
@@ -153,7 +216,9 @@ function ProfilePage() {
   };
 
   const [section, setSection] = useState<Section>("overview");
-  const [overrides, setOverrides] = useState<ProfileOverrides>(EMPTY_OVERRIDES);
+  const [overrides, setOverrides] = useState<ProfileOverrides>(() =>
+    account.signedIn ? EMPTY_OVERRIDES : readGuestOverrides()
+  );
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -180,10 +245,10 @@ function ProfilePage() {
   useEffect(() => {
     if (prevSessionKeyRef.current !== activeSessionKey) {
       prevSessionKeyRef.current = activeSessionKey;
-      setOverrides(EMPTY_OVERRIDES);
+      setOverrides(account.signedIn ? EMPTY_OVERRIDES : readGuestOverrides());
       setSection("overview");
     }
-  }, [activeSessionKey]);
+  }, [activeSessionKey, account.signedIn]);
 
   const reputationReady = account.signedIn && !account.loading && !account.error;
   const progression = reputationProgress(reputationReady ? account.idpointsBalance : 0);
@@ -236,10 +301,13 @@ function ProfilePage() {
           setOverrides((prev) => ({ ...prev, avatarUrl: previousAvatar }));
           return;
         }
+        const persistedDataUrl = await readFileAsDataUrl(file);
+        writeGuestAvatar(persistedDataUrl);
+        setOverrides((prev) => ({ ...prev, avatarUrl: persistedDataUrl }));
         toast.info(
           piUser?.uid
-            ? "Preview foto aktif. Sesi Supabase Mainnet belum aktif untuk menyimpan permanen."
-            : "Preview foto aktif. Masuk untuk menyimpan permanen ke akun."
+            ? "Foto tersimpan lokal (Guest/Mainnet). Sesi Supabase belum aktif untuk simpan permanen."
+            : "Foto tersimpan lokal di browser. Masuk untuk menyimpan permanen ke akun."
         );
         return;
       }
@@ -305,12 +373,13 @@ function ProfilePage() {
         await account.refresh?.();
         setOverrides(EMPTY_OVERRIDES);
       } else {
-        setOverrides((prev) => ({
-          ...prev,
+        const nextGuest = {
           name: cleanName,
           username: formattedUsername,
           bio: cleanBio,
-        }));
+        };
+        writeGuestProfile(nextGuest);
+        setOverrides((prev) => ({ ...prev, ...nextGuest }));
       }
 
       toast.success(`${t("common.success")} — Profile updated`);
@@ -327,6 +396,7 @@ function ProfilePage() {
     try {
       await piSignOut?.();
       await supabase.auth.signOut();
+      clearGuestStorage();
       setOverrides(EMPTY_OVERRIDES);
       setSection("overview");
       toast.success("Signed out.");
@@ -426,7 +496,7 @@ function Overview({
               onError={(e) => {
                 e.currentTarget.src = defaultAvatar;
               }}
-              className="h-24 w-24 rounded-full object-cover"
+              className="h-24 w-24 shrink-0 aspect-square rounded-full object-cover"
             />
           </GoldRing>
           <button
