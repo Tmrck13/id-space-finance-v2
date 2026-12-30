@@ -48,15 +48,23 @@ export const updateMyProfile = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z
       .object({
+        full_name: z.string().min(1).max(64).optional(),
         username: z.string().min(3).max(32).optional(),
         avatar: z.string().url().max(500).nullable().optional(),
+        avatar_url: z.string().url().max(500).nullable().optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    const payload: Record<string, unknown> = {};
+    if (data.full_name !== undefined) payload.full_name = data.full_name.trim();
+    if (data.username !== undefined) payload.username = data.username.trim();
+    if (data.avatar !== undefined) payload.avatar = data.avatar;
+    if (data.avatar_url !== undefined) payload.avatar_url = data.avatar_url;
+
     const { error } = await context.supabase
       .from("profiles")
-      .update(data)
+      .update(payload)
       .eq("id", context.userId);
     if (error) throw new Error(error.message);
     return { ok: true };
@@ -88,7 +96,10 @@ export const getAppContent = createServerFn({ method: "GET" }).handler(async () 
       .eq("is_active", true)
       .order("order_number"),
     client.from("running_text").select("id, message").eq("is_active", true).order("order_number"),
-    client.from("membership").select("level, badge, benefits, profile_frame, profile_background").order("order_number"),
+    client
+      .from("membership")
+      .select("level, badge, benefits, profile_frame, profile_background")
+      .order("order_number"),
   ]);
 
   return {
@@ -114,7 +125,9 @@ export const getAdminOverview = createServerFn({ method: "GET" })
     await assertAdmin(supabase);
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const count = async (table: "profiles" | "wallets" | "ledger" | "rewards" | "notifications" | "banners") => {
+    const count = async (
+      table: "profiles" | "wallets" | "ledger" | "rewards" | "notifications" | "banners",
+    ) => {
       const { count: c } = await supabaseAdmin.from(table).select("*", { count: "exact", head: true });
       return c ?? 0;
     };
@@ -140,7 +153,16 @@ export const getAdminOverview = createServerFn({ method: "GET" })
     const rows = totals.data ?? [];
 
     return {
-      counts: { users, merchants: merchants ?? 0, wallets, ledgerEntries, rewards, notifications, banners, pending: pending ?? 0 },
+      counts: {
+        users,
+        merchants: merchants ?? 0,
+        wallets,
+        ledgerEntries,
+        rewards,
+        notifications,
+        banners,
+        pending: pending ?? 0,
+      },
       totals: {
         pi: sum(rows, "pi_balance"),
         idpoints: sum(rows, "idpoints_balance"),
