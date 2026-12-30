@@ -53,6 +53,7 @@ const IDP_PER_IDR = 9;
 const PROFILE_CACHE_PREFIX = "idspace_mainnet_profile_v1:";
 const GUEST_PROFILE_KEY = "idspace_mainnet_guest_profile_v1";
 const REGISTERED_CACHE_PREFIX = "idspace_registered_at_v1:";
+const OPEN_SETTINGS_EVENT = "idspace:open-settings";
 
 const EXPECTED_PI_NETWORK = "Pi Mainnet";
 const EXPECTED_PI_API_URL = "https://api.minepi.com/v2";
@@ -229,7 +230,11 @@ async function requireActiveAuthUid(): Promise<string | null> {
 }
 
 function ProfilePage() {
-  const { t } = useSettings();
+  const settings = useSettings() as ReturnType<typeof useSettings> & {
+    openSettings?: () => void;
+    setSettingsOpen?: (open: boolean) => void;
+  };
+  const { t } = settings;
   const tap = useTap();
   const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount() as ReturnType<typeof useAccount> & {
@@ -284,6 +289,21 @@ function ProfilePage() {
       setSection("overview");
     }
   }, [activeSessionKey]);
+
+  const openLanguageSettings = () => {
+    tap();
+    if (typeof settings.openSettings === "function") {
+      settings.openSettings();
+      return;
+    }
+    if (typeof settings.setSettingsOpen === "function") {
+      settings.setSettingsOpen(true);
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: "language" } }));
+    }
+  };
 
   const displayAvatar = useDisplayAvatar(overrides.avatarUrl);
   const reputationReady = account.signedIn && !account.loading && !account.error;
@@ -530,6 +550,7 @@ function ProfilePage() {
             t={t}
             tap={tap}
             onPickAvatar={() => fileInputRef.current?.click()}
+            onOpenLanguageSettings={openLanguageSettings}
             onSection={setSection}
             onLogout={handleLogout}
           />
@@ -562,6 +583,7 @@ function Overview({
   t,
   tap,
   onPickAvatar,
+  onOpenLanguageSettings,
   onSection,
   onLogout,
 }: {
@@ -571,6 +593,7 @@ function Overview({
   t: (k: string) => string;
   tap: () => void;
   onPickAvatar: () => void;
+  onOpenLanguageSettings: () => void;
   onSection: (s: Section) => void;
   onLogout: () => Promise<void>;
 }) {
@@ -703,7 +726,7 @@ function Overview({
         <SectionTitle icon={<Settings className="h-4 w-4" />} title="Settings & Legal" />
         <div className="space-y-2">
           <MenuRow icon={<Bell className="h-4 w-4" />} label={t("profile.notificationSettings")} to="/notifications" />
-          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")} badge="Soon" onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
+          <MenuRow icon={<Globe className="h-4 w-4" />} label={t("profile.language")} onClick={onOpenLanguageSettings} />
           <MenuRow icon={<Moon className="h-4 w-4" />} label={t("profile.theme")} badge="Soon" onClick={() => { tap(); toast(t("toast.comingSoon")); }} />
           <MenuRow icon={<HelpCircle className="h-4 w-4" />} label={t("profile.help")} onClick={() => { tap(); onSection("help"); }} />
           <MenuRow icon={<MessageCircle className="h-4 w-4" />} label={t("profile.support")} onClick={() => { tap(); onSection("about"); }} />
