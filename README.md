@@ -8,7 +8,7 @@ Halal • Secure • Decentralized • For Ummah
 
 Developed by **PT Indonesia Digital Pioneer (IDPI)** • Built for the **Pi Network Ecosystem**
 
-`Mainnet Ready (Guardrailed)` · `Supabase: qpkxhwijzevijjcbukfj` · `PiNet: idspacefinance3726.pinet.com`
+`Mainnet Ready (Guardrailed)` · `Supabase: qpkxhwijzevijjcxxxxx` · `PiNet: idspacefinance3726.pinet.com`
 
 ---
 
@@ -36,7 +36,7 @@ Developed by **PT Indonesia Digital Pioneer (IDPI)** • Built for the **Pi Netw
 | :--- | :--- | :--- |
 | **Mainnet Resmi (Publik / Pi Next)** | https://idspacefinance3726.pinet.com | URL publik utama (Video Promo, About & Support) |
 | **Live App (Lovable)** | https://id-space-finance-v2.lovable.app | Deployment Lovable (sinkron dengan branch `main`) |
-| **Backend Supabase** | `https://qpkxhwijzevijjcbukfj.supabase.co` | Database, RPC, View & Edge Functions (tanpa ekspos `service_role` key) |
+| **Backend Supabase** | `https://qpkxhwijzevijjcxxxxx.supabase.co` | Database, RPC, View & Edge Functions (tanpa ekspos `service_role` key) |
 | **App Studio (Testnet)** | `https://idspacefinanceu9077.pinet.com` | Arsip / pengujian internal |
 | **Develop (Testnet)** | `https://idspace2492.pinet.com` | Staging developer internal |
 
@@ -71,7 +71,7 @@ Nuansa **Matte Black • Emerald Green • Metallic Gold** (tanpa warna biru, un
 - **Pi Converter:** PI ↔ USD dan PI ↔ IDR dengan tombol swap teranimasi.
 - **Daily Check-In:** Siklus hadiah **30 hari** (`checkin_schedule_30d`) dengan pemisahan saldo `idpoints_reward` & `idpoints_deposit`.
 - **Islamic Finance Status:** Shariah Compliant · Riba Free · Halal Earnings · Ethical Investment.
-- **Entertainment:** PineDrama & ShortPro (kode referral: `F20744139`).
+- **Entertainment:** **PineDrama** dan **Melolo** (kode referral: `BA975428108`).
 
 ---
 
