@@ -414,7 +414,7 @@ function ProfilePage() {
 
       const { error: profileError } = await supabase
         .from("profiles")
-        .update({ avatar: finalUrl, avatar_url: finalUrl, updated_at: new Date().toISOString() })
+        .update({ avatar: finalUrl, avatar_url: finalUrl, updated_at: new Date().toISOString() } as { avatar: string; updated_at: string })
         .eq("id", authUid);
 
       if (profileError) {
@@ -466,7 +466,7 @@ function ProfilePage() {
             full_name: cleanName,
             username: cleanUsername || null,
             updated_at: new Date().toISOString(),
-          })
+          } as { username: string | null; updated_at: string })
           .eq("id", authUid);
 
         if (error) {
@@ -604,7 +604,7 @@ function Overview({
     <>
       <div className="glass-card p-6 text-center mb-4">
         <div className="relative inline-block">
-          <GoldRing color={memberColor} className="anim-pulse-glow">
+          <GoldRing>
             <img
               src={user.avatarUrl}
               alt={user.name}

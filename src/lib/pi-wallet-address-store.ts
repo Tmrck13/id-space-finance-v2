@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPiMainnetClient } from "./pi-mainnet-client";
 import { resolveWalletUser } from "./pi-wallet-session";
 import { selectPiAddress, validPiAddress, walletAddressCacheKey } from "./pi-wallet-address";
+import { readWalletBalances, savePiWalletAddress } from "./pi-mainnet-data";
 
 export function usePiWalletAddress(piUid?: string) {
   const [userId, setUserId] = useState<string | null>(null);
@@ -52,22 +53,7 @@ export function usePiWalletAddress(piUid?: string) {
         throw new Error("Akun wallet berubah. Muat ulang alamat.");
       }
 
-      const [{ data: auth, error: authError }, wallet, profile] = await Promise.all([
-        client.auth.getUser(),
-        client.from("wallets").select("*").eq("user_id", verifiedId).maybeSingle(),
-        client.from("profiles").select("*").eq("id", verifiedId).maybeSingle(),
-      ]);
-
-      if (authError || auth.user?.id !== verifiedId) {
-        throw new Error("Sesi wallet belum tervalidasi.");
-      }
-
-      const w = wallet.data as Record<string, unknown> | null;
-      const p = profile.data as Record<string, unknown> | null;
-      if ((w && w["user_id"] !== verifiedId) || (p && p["id"] !== verifiedId)) {
-        throw new Error("Data wallet tidak cocok dengan akun.");
-      }
-      const meta = (auth.user.user_metadata ?? {}) as Record<string, unknown>;
+      const wallet = await readWalletBalances(client, piUid);
 
       let cached = "";
       try {
@@ -76,15 +62,9 @@ export function usePiWalletAddress(piUid?: string) {
         /* Storage can be blocked in WebViews. */
       }
 
-      const address = selectPiAddress(
-        meta["pi_wallet_address"],
-        w?.["pi_wallet_address"],
-        w?.["wallet_address"],
-        w?.["address"],
-        p?.["pi_wallet_address"],
-        p?.["wallet_address"],
-        cached
-      );
+      // A successful server read is authoritative, including a cleared address.
+      const address = wallet.pi_wallet_address === undefined
+        ? selectPiAddress(cached) : selectPiAddress(wallet.pi_wallet_address);
 
       if (address) {
         try {
@@ -100,7 +80,7 @@ export function usePiWalletAddress(piUid?: string) {
 
   const save = useMutation({
     mutationFn: async (rawAddress: string) => {
-      const address = rawAddress.trim().toUpperCase();
+      const address = rawAddress.trim();
       if (!validPiAddress(address)) {
         throw new Error(
           "Alamat harus diawali G, sepanjang 56 karakter, dengan huruf A–Z dan angka 2–7."
@@ -113,12 +93,7 @@ export function usePiWalletAddress(piUid?: string) {
         throw new Error("Sesi wallet berubah atau belum tervalidasi.");
       }
 
-      const { data, error } = await client.auth.updateUser({
-        data: { pi_wallet_address: address },
-      });
-      if (error || data.user?.id !== verifiedId) {
-        throw new Error("Alamat belum tersimpan ke akun. Coba lagi.");
-      }
+      await savePiWalletAddress(client, address, verifiedId, piUid);
 
       if ((await resolveWalletUser(client, piUid)) !== verifiedId) {
         throw new Error("Akun berubah saat menyimpan alamat.");
@@ -134,6 +109,8 @@ export function usePiWalletAddress(piUid?: string) {
     },
     onSuccess: (address) => {
       queryClient.setQueryData(queryKey, address);
+      void queryClient.invalidateQueries({ queryKey: ["pi-topup-wallet"] });
+      void queryClient.invalidateQueries({ queryKey: ["pi-mainnet-balances"] });
     },
   });
 

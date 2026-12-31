@@ -9,6 +9,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { CheckinDataClient } from "./account-contracts";
 
 export type CheckinHistoryEntry = { day: number; amount: number; at: string };
 
@@ -91,7 +92,7 @@ export const claimDailyCheckin = createServerFn({ method: "POST" })
         : null,
   }))
   .handler(async ({ context, data: input }) => {
-    const { data, error } = await context.supabase.rpc("claim_daily_checkin", {
+    const { data, error } = await (context.supabase as unknown as CheckinDataClient).rpc("claim_daily_checkin", {
       p_ad_session_id: input.adSessionId,
     });
     if (error) throw new Error(error.message);

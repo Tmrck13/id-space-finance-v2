@@ -12,6 +12,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import type { ProfileDataClient } from "./account-contracts";
 
 /* ---------------- Session-scoped reads ---------------- */
 
@@ -56,13 +57,13 @@ export const updateMyProfile = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const payload: Record<string, unknown> = {};
+    const payload: { full_name?: string; username?: string; avatar?: string | null; avatar_url?: string | null } = {};
     if (data.full_name !== undefined) payload.full_name = data.full_name.trim();
     if (data.username !== undefined) payload.username = data.username.trim();
     if (data.avatar !== undefined) payload.avatar = data.avatar;
     if (data.avatar_url !== undefined) payload.avatar_url = data.avatar_url;
 
-    const { error } = await context.supabase
+    const { error } = await (context.supabase as ProfileDataClient)
       .from("profiles")
       .update(payload)
       .eq("id", context.userId);

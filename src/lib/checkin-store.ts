@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
+import type { CheckinDataClient } from "./account-contracts";
 import {
   claimDailyCheckin,
   getCheckinStatus,
@@ -168,7 +169,7 @@ async function claimWithFallback(
   try {
     return await claimFn({ adSessionId: cleanAdSessionId });
   } catch {
-    const { data, error } = await supabase.rpc("claim_daily_checkin", {
+    const { data, error } = await (supabase as unknown as CheckinDataClient).rpc("claim_daily_checkin", {
       p_ad_session_id: cleanAdSessionId,
     });
     if (error) throw new Error(error.message);

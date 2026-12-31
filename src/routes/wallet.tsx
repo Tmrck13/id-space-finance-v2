@@ -21,6 +21,7 @@ import type { TopupResult } from "@/lib/pi-topup";
 import { usePiAuth } from "@/lib/pi-auth";
 import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
 import { validPiAddress } from "@/lib/pi-wallet-address";
+import { useMainnetBalances } from "@/lib/pi-mainnet-balances";
 
 const normalizePiAddress = (value: string) => value.trim().toUpperCase();
 const isValidPiAddress = (value: string) => validPiAddress(normalizePiAddress(value));
@@ -65,15 +66,10 @@ function WalletPage() {
   const piUid = piAuth.user?.uid ?? null;
   const isPiSignedIn = piAuth.status === "authenticated" && Boolean(piUid);
 
-  const walletKey = ["pi-topup-wallet", account.memberId, piUid];
   const hasWalletIdentity = isPiSignedIn || account.signedIn;
-  const topupWallet = useQuery({
-    queryKey: walletKey,
-    queryFn: () => readTopupWallet(piUid ?? undefined),
-    enabled: topupConfigured && hasWalletIdentity,
-    retry: false,
-  });
-  const balance = topupWallet.data ? Number(topupWallet.data.wallet.idpoints_balance) : account.signedIn ? account.idpointsBalance : hasWalletIdentity ? 0 : localBalance;
+  const topupWallet = useMainnetBalances(piUid ?? undefined);
+  const walletKey = topupWallet.queryKey;
+  const balance = topupWallet.data?.wallet.idpoints_balance ?? 0;
   const { txs } = useTransactions();
   const { items: swaps } = useSwapHistory();
   const { status: checkin } = useServerCheckin();
@@ -176,13 +172,14 @@ function WalletPage() {
           />
           <BalanceCard
             symbol="◈" label="IDPoints Balance"
-            value={`${balance.toLocaleString()} IDP`}
-            sub={`Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}`}
+            value={topupWallet.data ? `${balance.toLocaleString()} IDP` : "Unavailable"}
+            sub={topupWallet.data ? `Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}` : "Menunggu sesi Auth Mainnet tervalidasi · wallet_balances_view"}
             color="#56FF76"
           />
         </div>
 
         <div className="mt-4"><PiWalletAddress onAddressChange={setSavedAddress}/></div>
+        {depositResult?.reason === "app_wallet_unconfigured" && <div role="status" className="mt-3 rounded-xl gold-border p-3 text-sm gold-text">{depositResult.message}</div>}
         {savedAddress && <button type="button" onClick={openDeposit} className="mt-3 w-full rounded-xl gold-border py-3 gold-text">Buy with Pi → IDPoints</button>}
 
 

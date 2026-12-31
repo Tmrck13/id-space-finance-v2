@@ -1,5 +1,10 @@
 // Path: src/lib/pi-payments.ts
 import { getProduct, type PiProduct } from "./pi-products";
+import { getPiMainnetClient } from "./pi-mainnet-client";
+import { resolveWalletUser } from "./pi-wallet-session";
+import { readTopupWallet } from "./pi-topup-client";
+import { parseTopupCompletion, verifyTopupLedger, validateTopupFunctionResponse } from "./pi-topup";
+import { isAppWalletUnconfigured, recordAppWalletUnconfigured, U2A_PENDING_MESSAGE } from "./pi-u2a";
 
 export const PI_U2A_RECEIVER_WALLET =
   "GDNZEHMRZCCU5XES2AJJKBHI34GJSMRZB3X7SCC5ZZNJ36X5KP45YRJP";
@@ -71,7 +76,8 @@ export interface PiPaymentRequest {
 export type PiPaymentResult =
   | { status: "completed"; paymentId: string; txid: string; reward?: { idpoints: number } }
   | { status: "cancelled"; paymentId?: string; message: string }
-  | { status: "error"; message: string; paymentId?: string };
+  | { status: "error"; message: string; paymentId?: string }
+  | { status: "pending"; message: string; paymentId?: string };
 
 export type PiPurchaseOutcome = PiPaymentResult;
 
@@ -130,115 +136,86 @@ export const PiPayments = {
       return { status: "error", message: "Unknown product" };
     }
 
-    const mergedMetadata: Record<string, unknown> = {
-      ...(product.metadata ?? {}),
-      productId: product.id,
-      userUid: req.userUid,
-      username: req.username ?? null,
-      expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
-      network: "mainnet",
+    let client: Awaited<ReturnType<typeof getPiMainnetClient>>;
+    let userId: string;
+    try {
+      client = await getPiMainnetClient();
+      userId = await resolveWalletUser(client, req.userUid);
+    } catch {
+      return { status: "error", message: "Pembayaran ditahan: menunggu sesi Auth Mainnet tervalidasi." };
+    }
+    const invoke = async (name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>) => {
+      if (await resolveWalletUser(client, req.userUid) !== userId) throw new Error("Wallet account changed");
+      const { data, error } = await client.functions.invoke(name, { body });
+      if (error) {
+        if (isAppWalletUnconfigured(error)) throw error;
+        const response = (error as { context?: Response }).context;
+        if (response instanceof Response && isAppWalletUnconfigured(await response.clone().json().catch(() => null))) {
+          throw new Error("App Wallet Misconfigured");
+        }
+        throw new Error("Server verification unavailable");
+      }
+      if (isAppWalletUnconfigured(data)) throw new Error("App Wallet Misconfigured");
+      validateTopupFunctionResponse(name, data, String(body.paymentId));
+      return data;
     };
-
     return new Promise<PiPaymentResult>((resolve) => {
       let currentPaymentId: string | undefined;
+      let approvedId: string | undefined;
+      let approval: Promise<boolean> | undefined;
+      let completing = false;
       let resolved = false;
-      const done = (r: PiPaymentResult) => {
-        if (!resolved) {
-          resolved = true;
-          resolve(r);
-        }
+      const done = (result: PiPaymentResult) => { if (!resolved) { resolved = true; resolve(result); } };
+      const failure = (error: unknown, afterCompletion = false) => {
+        if (resolved) return;
+        if (isAppWalletUnconfigured(error)) {
+          if (currentPaymentId) void recordAppWalletUnconfigured(currentPaymentId, req.userUid);
+          done({ status: "pending", message: U2A_PENDING_MESSAGE, paymentId: currentPaymentId });
+        } else done({ status: afterCompletion ? "pending" : "error", paymentId: currentPaymentId,
+          message: afterCompletion ? "Pending Verification — verifikasi server belum selesai. Jangan bayar ulang." : "Pembayaran tidak dapat diproses. Saldo tidak berubah." });
       };
-
       try {
-        const sdkResult = pi.createPayment(
-          { amount: product.amount, memo: product.memo, metadata: mergedMetadata },
-          {
-            onReadyForServerApproval: async (paymentId) => {
-              currentPaymentId = paymentId;
-              try {
-                await postJson("/api/public/pi/approve", {
-                  paymentId,
-                  productId: product.id,
-                  username: req.username,
-                  userUid: req.userUid,
-                  expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
-                });
-              } catch (err) {
-                done({
-                  status: "error",
-                  paymentId,
-                  message: err instanceof Error ? err.message : "Approval failed",
-                });
-              }
-            },
-            onReadyForServerCompletion: async (paymentId, txid) => {
-              currentPaymentId = paymentId;
-              try {
-                const res = await postJson<{ ok: true; reward?: { idpoints: number } }>(
-                  "/api/public/pi/complete",
-                  {
-                    paymentId,
-                    txid,
-                    userUid: req.userUid,
-                    expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
-                  },
-                );
-                done({ status: "completed", paymentId, txid, reward: res.reward });
-              } catch (err) {
-                done({
-                  status: "error",
-                  paymentId,
-                  message: err instanceof Error ? err.message : "Completion failed",
-                });
-              }
-            },
-            onCancel: (paymentId) => {
-              done({ status: "cancelled", paymentId, message: "Payment cancelled" });
-            },
-            onError: (error) => {
-              done({
-                status: "error",
-                paymentId: currentPaymentId,
-                message: error?.message || "Payment error",
-              });
-            },
+        Promise.resolve(pi.createPayment({ amount: product.amount, memo: product.memo, metadata: {
+          ...product.metadata, productId: product.id, network: "mainnet", expectedReceiverWallet: PI_U2A_RECEIVER_WALLET,
+        } }, {
+          onReadyForServerApproval: paymentId => {
+            if (resolved || approval) return;
+            currentPaymentId = paymentId;
+            approvedId = paymentId;
+            approval = invoke("pi-payment-approve", { paymentId, expectedAmount: product.amount, txType: product.kind, note: product.memo })
+              .then(() => true).catch(error => { failure(error); return false; });
           },
-        );
-
-        if (sdkResult && typeof (sdkResult as Promise<unknown>).catch === "function") {
-          (sdkResult as Promise<unknown>).catch((err: unknown) => {
-            done({
-              status: "error",
-              paymentId: currentPaymentId,
-              message: err instanceof Error ? err.message : "Payment failed to start",
-            });
-          });
-        }
-      } catch (err: unknown) {
-        done({
-          status: "error",
-          paymentId: currentPaymentId,
-          message: err instanceof Error ? err.message : "Payment failed to start",
-        });
-      }
+          onReadyForServerCompletion: async (paymentId, txid) => {
+            if (resolved || completing) return;
+            completing = true;
+            currentPaymentId = paymentId;
+            if (!approval || approvedId !== paymentId || !await approval || resolved) {
+              done({ status: "pending", paymentId, message: "Pending Verification — approval belum terkonfirmasi." });
+              return;
+            }
+            try {
+              const raw = await invoke("pi-payment-complete", { paymentId, txid, userId, txType: product.kind, amount: product.amount, description: product.memo });
+              const completion = parseTopupCompletion(raw, paymentId, txid, product.amount);
+              const entry = await client.from("ledger").select("*").eq("id", completion.ledger_id).eq("wallet_id", completion.wallet_id).single();
+              if (entry.error) throw new Error("Ledger unavailable");
+              const snapshot = await readTopupWallet(req.userUid);
+              verifyTopupLedger(completion, snapshot.wallet, userId, entry.data);
+              // Product rewards are never inferred from the local catalog.
+              const reward = (raw as { reward?: { idpoints?: unknown } }).reward;
+              const points = typeof reward?.idpoints === "number" && Number.isFinite(reward.idpoints) && reward.idpoints >= 0 ? reward.idpoints : undefined;
+              done({ status: "completed", paymentId, txid, ...(points === undefined ? {} : { reward: { idpoints: points } }) });
+            } catch (error) { failure(error, true); }
+          },
+          onCancel: paymentId => done({ status: completing ? "pending" : "cancelled", paymentId, message: completing ? "Pending Verification — jangan bayar ulang." : "Payment cancelled" }),
+          onError: (error, payment) => { if (resolved) return; currentPaymentId ??= payment?.identifier; failure(error, completing); },
+        })).catch(error => failure(error, completing));
+      } catch (error) { failure(error, completing); }
     });
   },
 
   async getRewardBalance(userUid: string): Promise<number> {
-    try {
-      const headers = await authHeader();
-      if (!headers.Authorization) return 0;
-
-      const res = await fetch(
-        `/api/public/pi/rewards?userUid=${encodeURIComponent(userUid)}`,
-        { headers },
-      );
-      if (!res.ok) return 0;
-      const json = (await res.json()) as { ok?: boolean; balance?: { idpoints: number } };
-      return Number(json?.balance?.idpoints ?? 0) || 0;
-    } catch {
-      return 0;
-    }
+    const snapshot = await readTopupWallet(userUid);
+    return snapshot.wallet.idpoints_balance;
   },
 };
 

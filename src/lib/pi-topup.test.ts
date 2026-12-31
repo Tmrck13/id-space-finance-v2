@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runPiTopup, parseTopupCompletion, verifyTopupLedger, validateTopupFunctionResponse, type TopupDependencies, type TopupSDK } from "./pi-topup";
 import { confirmDeposit } from "./idpoints-store";
+import { U2A_PENDING_MESSAGE } from "./pi-u2a";
 
 const request = { amount: 0.74, txType: "deposit" as const, description: "Mainnet Top-Up 0.74 Pi" };
 const completion = (paymentId = "p", txid = "tx", amount = 0.74) => ({ ok: true as const, idempotent: false, status: "COMPLETED" as const, wallet_id: "wallet-1", ledger_id: "ledger-1", payment_id: paymentId, txid, tx_type: "DEPOSIT_PI" as const, amount });
@@ -16,6 +17,29 @@ function setup(action: (callbacks: Callbacks) => void | Promise<void>, overrides
 }
 
 describe("Server-authoritative Pi top-up", () => {
+  it.each(["App Wallet Misconfigured", "Request failed (404)", "App Wallet Mainnet not active"])("fails soft for %s without settlement", async message => {
+    const record = vi.fn().mockResolvedValue(undefined);
+    const { deps, result } = setup(cb => { cb.onError(new Error(message), { identifier: "payment-a" }); cb.onReadyForServerCompletion("payment-a", "tx"); }, { recordUnconfigured: record });
+    expect(await result).toMatchObject({ status: "pending", message: U2A_PENDING_MESSAGE, paymentId: "payment-a", reason: "app_wallet_unconfigured" });
+    expect(record).toHaveBeenCalledOnce();
+    expect(deps.invoke).not.toHaveBeenCalled();
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it("keeps misconfigured approval pending even if event logging fails", async () => {
+    const { deps, result } = setup(cb => { cb.onReadyForServerApproval("p"); cb.onReadyForServerCompletion("p", "tx"); }, {
+      invoke: vi.fn().mockRejectedValue({ context: { status: 404 } }),
+      recordUnconfigured: vi.fn().mockRejectedValue(new Error("RLS denied")),
+    });
+    expect(await result).toMatchObject({ status: "pending", message: U2A_PENDING_MESSAGE });
+    expect(deps.invoke).toHaveBeenCalledOnce();
+    expect(deps.verifyAndRefresh).not.toHaveBeenCalled();
+  });
+  it("does not log a diagnostic without paymentId and preserves pending on synchronous SDK failure", async () => {
+    const record = vi.fn();
+    const { result } = setup(() => { throw new Error("App Wallet Misconfigured"); }, { recordUnconfigured: record });
+    expect(await result).toMatchObject({ status: "pending", message: U2A_PENDING_MESSAGE });
+    expect(record).not.toHaveBeenCalled();
+  });
   it("accepts the exact supplied completion example and an idempotent retry", () => {
     const sample = { ...completion("pi_pay_sample_0001", "txid_sample_mainnet_0001", 1.25), wallet_id: "00000000-0000-0000-0000-000000000001", ledger_id: "00000000-0000-0000-0000-000000000002" };
     expect(parseTopupCompletion(sample, sample.payment_id, sample.txid, 1.25)).toEqual(sample);

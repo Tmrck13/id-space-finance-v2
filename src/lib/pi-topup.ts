@@ -1,3 +1,4 @@
+import { isAppWalletUnconfigured, U2A_PENDING_MESSAGE } from "./pi-u2a";
 /** Client orchestration only: neither SDK callbacks nor UI actions credit balances. */
 export const PI_TOPUP_ORIGIN = "https://qpkxhwijzevijjcbukfj.supabase.co";
 
@@ -6,6 +7,7 @@ export type TopupResult = {
   message: string;
   paymentId?: string;
   txid?: string;
+  reason?: "app_wallet_unconfigured";
 };
 export type TopupRequest = { amount: number; description: string; txType: "deposit" };
 export type PiTopupCompletion = {
@@ -95,20 +97,23 @@ export interface TopupSDK {
     onReadyForServerApproval(paymentId: string): void;
     onReadyForServerCompletion(paymentId: string, txid: string): void;
     onCancel(paymentId: string): void;
-    onError(error: Error): void;
+    onError(error: Error, payment?: { identifier?: string }): void;
   }): unknown;
 }
 export interface TopupDependencies {
   prepare(): Promise<{ userId: string; pi: TopupSDK }>;
   invoke(name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>): Promise<unknown>;
   verifyAndRefresh(paymentId: string, txid: string, amount: number, completion: PiTopupCompletion): Promise<void>;
+  recordUnconfigured?(paymentId: string): Promise<void>;
 }
 
 export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Promise<TopupResult> {
   if (!Number.isFinite(req.amount) || req.amount <= 0) return { status: "error", message: "Invalid Pi amount" };
   let prepared: Awaited<ReturnType<TopupDependencies["prepare"]>>;
   try { prepared = await deps.prepare(); }
-  catch { return { status: "error", message: "Mainnet top-up unavailable. Check the backend connection and sign in to the matching Mainnet account." }; }
+  catch (error) { return isAppWalletUnconfigured(error)
+    ? { status: "pending", message: U2A_PENDING_MESSAGE, reason: "app_wallet_unconfigured" }
+    : { status: "error", message: "Mainnet top-up unavailable. Check the backend connection and sign in to the matching Mainnet account." }; }
 
   return new Promise((resolve) => {
     let settled = false;
@@ -122,6 +127,14 @@ export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Pr
       settled = true;
       resolve({ status, message, paymentId, txid });
     };
+    const unconfigured = (error: unknown) => {
+      if (settled || !isAppWalletUnconfigured(error)) return false;
+      settled = true;
+      // Logging failure must never prevent a terminal, retry-safe UI state.
+      if (paymentId) void Promise.resolve().then(() => deps.recordUnconfigured?.(paymentId!)).catch(() => {});
+      resolve({ status: "pending", message: U2A_PENDING_MESSAGE, reason: "app_wallet_unconfigured", paymentId, txid });
+      return true;
+    };
     try {
       Promise.resolve(prepared.pi.createPayment({ amount: req.amount, memo: req.description, metadata: { txType: req.txType } }, {
         onReadyForServerApproval: (id) => {
@@ -130,7 +143,7 @@ export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Pr
           approvedId = id;
           approval = deps.invoke("pi-payment-approve", { paymentId: id, expectedAmount: req.amount, txType: req.txType, note: req.description })
             .then(() => true)
-            .catch(() => { done("error", "Server approval failed. Payment stopped; no balance was credited."); return false; });
+            .catch(error => { if (!unconfigured(error)) done("error", "Server approval failed. Payment stopped; no balance was credited."); return false; });
         },
         onReadyForServerCompletion: async (id, chainTxid) => {
           if (settled || completing) return;
@@ -146,14 +159,18 @@ export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Pr
             const completion = parseTopupCompletion(response, id, chainTxid, req.amount);
             await deps.verifyAndRefresh(id, chainTxid, req.amount, completion);
             done("completed", "Mainnet top-up verified. Wallet and ledger refreshed.");
-          } catch { done("pending", "Pending Verification — server settlement or wallet refresh is not confirmed. Do not pay again."); }
+          } catch (error) { if (!unconfigured(error)) done("pending", "Pending Verification — server settlement or wallet refresh is not confirmed. Do not pay again."); }
         },
         onCancel: (id) => {
           paymentId = id;
           done(completing ? "pending" : "cancelled", completing ? "Pending Verification — completion must be checked. Do not pay again." : "Payment cancelled. No balance was credited.");
         },
-        onError: () => done(completing ? "pending" : "error", completing ? "Pending Verification — completion must be checked. Do not pay again." : "Pi payment failed. No balance was credited."),
-      })).catch(() => done(completing ? "pending" : "error", completing ? "Pending Verification — check settlement before paying again." : "Pi payment could not start. No balance was credited."));
-    } catch { done("error", "Pi payment could not start. No balance was credited."); }
+        onError: (error, payment) => {
+          if (settled) return;
+          paymentId ??= payment?.identifier;
+          if (!unconfigured(error)) done(completing ? "pending" : "error", completing ? "Pending Verification — completion must be checked. Do not pay again." : "Pi payment failed. No balance was credited.");
+        },
+      })).catch(error => { if (!unconfigured(error)) done(completing ? "pending" : "error", completing ? "Pending Verification — check settlement before paying again." : "Pi payment could not start. No balance was credited."); });
+    } catch (error) { if (!unconfigured(error)) done("error", "Pi payment could not start. No balance was credited."); }
   });
 }
