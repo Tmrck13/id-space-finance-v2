@@ -5,9 +5,8 @@ import listMyNotifications from "./tools/list-my-notifications";
 import listMembershipLevels from "./tools/list-membership-levels";
 import updateMyProfile from "./tools/update-my-profile";
 
-// The OAuth issuer must be the direct Supabase host; the project ref is inlined
-// at build time and survives publish unchanged.
-const projectRef = import.meta.env["VITE_SUPABASE_PROJECT_ID"] ?? "project-ref-unset";
+// Mainnet binding is explicit so regeneration cannot fall back to another project.
+const projectRef = "qpkxhwijzevijjcbukfj";
 
 export default defineMcp({
   name: "id-space-finance-v2",

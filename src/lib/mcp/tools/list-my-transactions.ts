@@ -21,8 +21,8 @@ export default defineTool({
     const take = Math.min(Math.max(limit ?? 20, 1), 100);
 
     const wallet = await supabase
-      .from("wallets")
-      .select("id")
+      .from("wallet_balances_view")
+      .select("wallet_id")
       .eq("user_id", ctx.getUserId())
       .maybeSingle();
     if (wallet.error) return { content: [{ type: "text", text: wallet.error.message }], isError: true };
@@ -33,7 +33,7 @@ export default defineTool({
     let query = supabase
       .from("ledger")
       .select("*")
-      .eq("wallet_id", wallet.data.id)
+      .eq("wallet_id", wallet.data.wallet_id)
       .order("created_at", { ascending: false })
       .limit(take);
     if (currency) query = query.eq("currency", currency);

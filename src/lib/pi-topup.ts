@@ -104,7 +104,6 @@ export interface TopupDependencies {
   prepare(): Promise<{ userId: string; pi: TopupSDK }>;
   invoke(name: "pi-payment-approve" | "pi-payment-complete", body: Record<string, unknown>): Promise<unknown>;
   verifyAndRefresh(paymentId: string, txid: string, amount: number, completion: PiTopupCompletion): Promise<void>;
-  recordUnconfigured?(paymentId: string): Promise<void>;
 }
 
 export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Promise<TopupResult> {
@@ -130,8 +129,6 @@ export async function runPiTopup(req: TopupRequest, deps: TopupDependencies): Pr
     const unconfigured = (error: unknown) => {
       if (settled || !isAppWalletUnconfigured(error)) return false;
       settled = true;
-      // Logging failure must never prevent a terminal, retry-safe UI state.
-      if (paymentId) void Promise.resolve().then(() => deps.recordUnconfigured?.(paymentId!)).catch(() => {});
       resolve({ status: "pending", message: U2A_PENDING_MESSAGE, reason: "app_wallet_unconfigured", paymentId, txid });
       return true;
     };

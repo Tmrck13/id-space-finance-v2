@@ -9,17 +9,6 @@ export function isAppWalletUnconfigured(error: unknown): boolean {
     isAppWalletUnconfigured(e.message) || (e.error !== error && isAppWalletUnconfigured(e.error));
 }
 
-export async function recordAppWalletUnconfigured(paymentId: string, piUid?: string): Promise<void> {
-  if (!/^[A-Za-z0-9_-]{1,200}$/.test(paymentId)) return;
-  try {
-    const { getPiMainnetClient } = await import("./pi-mainnet-client");
-    const { resolveWalletUser } = await import("./pi-wallet-session");
-    const client = await getPiMainnetClient();
-    await resolveWalletUser(client, piUid);
-    // Diagnostic only: RLS must authorize the user's own payment. Never assert settlement.
-    const { error } = await client.from("pi_payment_events").insert({
-      payment_id: paymentId, event: "app_wallet_unconfigured", source: "client", detail: {},
-    });
-    if (error) console.warn("[pi-u2a] diagnostic event not recorded; check Mainnet event permissions");
-  } catch { console.warn("[pi-u2a] diagnostic event unavailable; wallet balances unchanged"); }
-}
+// No client insert for app_wallet_unconfigured: the verified Mainnet RLS contract
+// accepts only created/submitted with an owned transaction_id. Server functions
+// remain responsible for any later diagnostic or settlement event.

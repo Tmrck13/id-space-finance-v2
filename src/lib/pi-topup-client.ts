@@ -2,7 +2,7 @@ import { getPiMainnetClient } from "./pi-mainnet-client";
 import { runPiTopup, validateTopupFunctionResponse, verifyTopupLedger, type TopupRequest, type TopupSDK } from "./pi-topup";
 import { resolveWalletUser } from "./pi-wallet-session";
 import { readWalletBalances } from "./pi-mainnet-data";
-import { isAppWalletUnconfigured, recordAppWalletUnconfigured } from "./pi-u2a";
+import { isAppWalletUnconfigured } from "./pi-u2a";
 
 export async function isTopupBackendConfigured(): Promise<boolean> {
   try { await getPiMainnetClient(); return true; }
@@ -60,6 +60,5 @@ export function createPiTopup(req: TopupRequest, onRefresh: (snapshot: Awaited<R
       snapshot.ledger = listed ? snapshot.ledger.map(row => row.id === completion.ledger_id ? verifiedEntry : row) : [verifiedEntry, ...snapshot.ledger].slice(0, 50);
       await onRefresh(snapshot);
     },
-    recordUnconfigured: id => recordAppWalletUnconfigured(id, piUid),
   });
 }

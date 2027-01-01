@@ -5,6 +5,8 @@ import {
 import { toast } from "sonner";
 import type { PiAdsApi } from "./piAds";
 import { adoptPiWalletSession, resolveWalletUser } from "./pi-wallet-session";
+import { getPiMainnetClient } from "./pi-mainnet-client";
+import { PI_TOPUP_ORIGIN } from "./pi-topup";
 
 type PiAuthResult = {
   accessToken: string;
@@ -116,7 +118,7 @@ async function tryBridgeAuth(
 
   const verifiedUser: PiUser = { uid: data.piUid, username: data.username || "" };
 
-  const { supabase } = await import("@/integrations/supabase/client");
+  const supabase = await getPiMainnetClient();
 
   const existing = await supabase.auth.getSession();
   if (!existing.data.session?.user?.id) {
@@ -165,7 +167,7 @@ async function validateOnBackend(
     let walletError: string | null =
       bridgeErr instanceof Error ? bridgeErr.message : "Bridge unavailable";
     try {
-      const { supabase } = await import("@/integrations/supabase/client");
+      const supabase = await getPiMainnetClient();
       try {
         await resolveWalletUser(supabase, data.user.uid);
         walletError = null;
@@ -173,7 +175,7 @@ async function validateOnBackend(
         if (data.session?.access_token && data.session.refresh_token) {
           await adoptPiWalletSession(
             supabase,
-            import.meta.env["VITE_SUPABASE_URL"] ?? "",
+            PI_TOPUP_ORIGIN,
             data.user.uid,
             data.session,
           );
@@ -270,8 +272,8 @@ export function PiAuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => {
     clearSession();
-    void import("@/integrations/supabase/client")
-      .then(({ supabase }) => supabase.auth.signOut())
+    void getPiMainnetClient()
+      .then(supabase => supabase.auth.signOut())
       .catch(() => { /* ignore */ });
     setStatus("unauthenticated"); setError(null);
     toast("Signed out");

@@ -10,7 +10,7 @@ import { AppShell, SectionTitle, GoldRing } from "@/components/idspace/shell";
 import { useServerCheckin } from "@/lib/checkin-store";
 import { useAccount } from "@/lib/account-store";
 import {
-  useIdpointsBalance, useSwapHistory, useTransactions,
+  useSwapHistory, useTransactions,
   createPendingWithdraw,
   type TxStatus,
 } from "@/lib/idpoints-store";
@@ -52,7 +52,6 @@ type DepositStep = "select" | "verifying" | "result";
 type WithdrawStep = "form" | "confirming" | "done";
 
 function WalletPage() {
-  const { balance: localBalance } = useIdpointsBalance();
   const account = useAccount();
   const piAuth = usePiAuth();
   const queryClient = useQueryClient();
@@ -173,7 +172,8 @@ function WalletPage() {
           <BalanceCard
             symbol="◈" label="IDPoints Balance"
             value={topupWallet.data ? `${balance.toLocaleString()} IDP` : "Unavailable"}
-            sub={topupWallet.data ? `Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}` : "Menunggu sesi Auth Mainnet tervalidasi · wallet_balances_view"}
+            sub={topupWallet.data ? `Reward: ${topupWallet.data.wallet.reward_idpoints.toLocaleString()} IDP · Deposit: ${topupWallet.data.wallet.deposit_idpoints.toLocaleString()} IDP` : "Menunggu sesi Auth Mainnet tervalidasi · wallet_balances_view"}
+            detail={topupWallet.data ? `Estimate / internal swap bookkeeping: ≈ Rp${idrValue.toLocaleString()} · $${usdValue.toFixed(2)}` : ""}
             color="#56FF76"
           />
         </div>
@@ -204,10 +204,10 @@ function WalletPage() {
           <SectionTitle icon={<HistoryIcon className="h-4 w-4"/>} title="TRANSACTION HISTORY"/>
           {hasWalletIdentity ? (
             <>
-              {topupWallet.error && <p className="text-xs text-amber-200">Mainnet wallet refresh unavailable; showing the last account ledger.</p>}
-              {(topupWallet.data?.ledger ?? account.ledger).length === 0 ? <Empty>No verified ledger entries yet.</Empty> : (
+              {topupWallet.error && <p className="text-xs text-amber-200">Mainnet wallet refresh unavailable; no unverified ledger is shown.</p>}
+              {(topupWallet.data?.ledger ?? []).length === 0 ? <Empty>No verified ledger entries yet.</Empty> : (
                 <ul className="space-y-2">
-                  {(topupWallet.data?.ledger ?? account.ledger).map(entry => (
+                  {(topupWallet.data?.ledger ?? []).map(entry => (
                     <li key={String(entry.id)} className="rounded-lg p-3 text-xs gold-border min-w-0">
                       <div className="flex flex-wrap justify-between gap-2">
                         <span className="gold-text">{String(entry.transaction_type)}</span>
@@ -532,8 +532,8 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () 
   );
 }
 
-function BalanceCard({ symbol, label, value, sub, color }: {
-  symbol: string; label: string; value: string; sub: string; color: string;
+function BalanceCard({ symbol, label, value, sub, detail, color }: {
+  symbol: string; label: string; value: string; sub: string; detail?: string; color: string;
 }) {
   return (
     <div className="glass-card p-4 flex items-center gap-4 min-w-0">
@@ -544,6 +544,7 @@ function BalanceCard({ symbol, label, value, sub, color }: {
         <div className="text-[10px] uppercase tracking-widest text-emerald-100/60">{label}</div>
         <div className="text-2xl font-semibold text-white font-mono truncate">{value}</div>
         <div className="text-[11px] gold-text">{sub}</div>
+        {detail && <div className="mt-0.5 text-[10px] text-emerald-100/50">{detail}</div>}
       </div>
       <Coins className="h-4 w-4 opacity-50 shrink-0" style={{ color }}/>
     </div>

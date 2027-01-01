@@ -3,7 +3,11 @@ import { parseWalletBalances, savePiWalletAddress } from "./pi-mainnet-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 const address = `G${"A".repeat(55)}`;
-const row = { wallet_id: "wallet", user_id: "owner", pi_balance: "1.25", idpoints_reward: 1080, idpoints_deposit: 250, pi_wallet_address: address };
+const row = {
+  wallet_id: "wallet", user_id: "owner", pi_balance: "1.25", idpoints_balance: "1330",
+  reward_idpoints: 1080, deposit_idpoints: 250, cashback_balance: 0,
+  pi_wallet_address: address, updated_at: "2027-01-01T00:00:00Z",
+};
 function setup(data: unknown = row) {
   const single = vi.fn().mockResolvedValue({ data, error: null });
   const eq = vi.fn().mockReturnValue({ single });
@@ -16,13 +20,20 @@ function setup(data: unknown = row) {
 describe("Mainnet address RPC and balance view", () => {
   it("reads the two server buckets without changing reward 1080 or deposit", () => {
     const snapshot = parseWalletBalances(row, "owner");
-    expect(snapshot).toMatchObject({ id: "wallet", idpoints_balance: 1330, idpoints_reward: 1080, idpoints_deposit: 250, pi_balance: 1.25 });
-    expect(row.idpoints_reward).toBe(1080);
+    expect(snapshot).toMatchObject({ id: "wallet", wallet_id: "wallet", idpoints_balance: 1330, reward_idpoints: 1080, deposit_idpoints: 250, cashback_balance: 0, pi_balance: 1.25 });
+    expect(row.reward_idpoints).toBe(1080);
+    expect(row.deposit_idpoints).toBe(250);
   });
   it("rejects foreign owners and missing or invalid balances rather than inventing zero", () => {
-    for (const patch of [{ user_id: "other" }, { idpoints_reward: undefined }, { pi_balance: null }, { pi_balance: "" }, { pi_balance: -1 }, { wallet_id: undefined }]) {
+    for (const patch of [{ user_id: "other" }, { reward_idpoints: undefined }, { deposit_idpoints: undefined }, { idpoints_balance: undefined }, { cashback_balance: undefined }, { pi_balance: null }, { pi_balance: "" }, { pi_balance: -1 }, { wallet_id: undefined }]) {
       expect(() => parseWalletBalances({ ...row, ...patch }, "owner")).toThrow();
     }
+  });
+  it("does not replace the view total with a client-side bucket sum", () => {
+    const snapshot = parseWalletBalances({ ...row, idpoints_balance: 1200 }, "owner");
+    expect(snapshot.idpoints_balance).toBe(1200);
+    expect(snapshot.reward_idpoints).toBe(1080);
+    expect(snapshot.deposit_idpoints).toBe(250);
   });
   it("saves only via set_pi_wallet_address and confirms the owned view", async () => {
     const s = setup();

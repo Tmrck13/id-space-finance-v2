@@ -4,7 +4,7 @@ import { getPiMainnetClient } from "./pi-mainnet-client";
 import { resolveWalletUser } from "./pi-wallet-session";
 import { readTopupWallet } from "./pi-topup-client";
 import { parseTopupCompletion, verifyTopupLedger, validateTopupFunctionResponse } from "./pi-topup";
-import { isAppWalletUnconfigured, recordAppWalletUnconfigured, U2A_PENDING_MESSAGE } from "./pi-u2a";
+import { isAppWalletUnconfigured, U2A_PENDING_MESSAGE } from "./pi-u2a";
 
 export const PI_U2A_RECEIVER_WALLET =
   "GDNZEHMRZCCU5XES2AJJKBHI34GJSMRZB3X7SCC5ZZNJ36X5KP45YRJP";
@@ -169,7 +169,6 @@ export const PiPayments = {
       const failure = (error: unknown, afterCompletion = false) => {
         if (resolved) return;
         if (isAppWalletUnconfigured(error)) {
-          if (currentPaymentId) void recordAppWalletUnconfigured(currentPaymentId, req.userUid);
           done({ status: "pending", message: U2A_PENDING_MESSAGE, paymentId: currentPaymentId });
         } else done({ status: afterCompletion ? "pending" : "error", paymentId: currentPaymentId,
           message: afterCompletion ? "Pending Verification — verifikasi server belum selesai. Jangan bayar ulang." : "Pembayaran tidak dapat diproses. Saldo tidak berubah." });

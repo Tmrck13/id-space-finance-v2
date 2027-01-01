@@ -11,30 +11,32 @@ export type MainnetDataClient = SupabaseClient<Database & { public: {
 export const piAddressSchema = z.string().regex(/^G[A-Z2-7]{55}$/, "Alamat harus diawali G dan terdiri dari 56 karakter A–Z atau 2–7.");
 
 export function parseWalletBalances(raw: unknown, userId: string) {
-  const balance = z.union([z.number(), z.string().min(1)]).pipe(z.coerce.number().finite().nonnegative());
+  const balance = z.union([
+    z.number().finite().nonnegative(),
+    z.string().min(1)
+      .refine(value => Number.isFinite(Number(value)) && Number(value) >= 0, "Invalid balance")
+      .transform(Number),
+  ]);
   const row = z.object({
-    user_id: z.string(), id: z.string().optional(), wallet_id: z.string().optional(),
-    pi_wallet_address: z.string().nullable().optional(),
+    user_id: z.string().min(1), wallet_id: z.string().min(1),
+    pi_wallet_address: z.string().nullable(),
     pi_balance: balance,
-    idpoints_balance: balance.optional(),
-    idpoints_reward: balance.optional(),
-    idpoints_deposit: balance.optional(),
+    idpoints_balance: balance,
+    reward_idpoints: balance,
+    deposit_idpoints: balance,
+    cashback_balance: balance,
+    updated_at: z.string().optional(),
   }).passthrough().parse(raw);
   if (row.user_id !== userId) throw new Error("Wallet ownership not confirmed");
-  const id = row.wallet_id ?? row.id;
-  if (!id) throw new Error("Wallet identifier unavailable");
-  const points = row.idpoints_balance ?? (
-    row.idpoints_reward !== undefined && row.idpoints_deposit !== undefined
-      ? row.idpoints_reward + row.idpoints_deposit : undefined
-  );
-  if (points === undefined) throw new Error("Verified IDPoints balance unavailable");
-  return { ...row, id, idpoints_balance: points };
+  return { ...row, id: row.wallet_id };
 }
 
 export async function readWalletBalances(client: SupabaseClient<Database>, piUid?: string) {
   const userId = await resolveWalletUser(client, piUid);
   const external = client as MainnetDataClient;
-  const { data, error } = await external.from("wallet_balances_view").select("*").eq("user_id", userId).single();
+  const { data, error } = await external.from("wallet_balances_view")
+    .select("user_id,wallet_id,reward_idpoints,deposit_idpoints,cashback_balance,idpoints_balance,pi_balance,pi_wallet_address,updated_at")
+    .eq("user_id", userId).single();
   if (error) throw new Error("Saldo Mainnet belum tersedia dari wallet_balances_view.");
   const wallet = parseWalletBalances(data, userId);
   if (await resolveWalletUser(client, piUid) !== userId) throw new Error("Sesi wallet berubah.");

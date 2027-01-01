@@ -17,7 +17,7 @@ export default defineTool({
 
     const [profile, wallet, roles] = await Promise.all([
       supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
-      supabase.from("wallets").select("*").eq("user_id", userId).maybeSingle(),
+      supabase.from("wallet_balances_view").select("*").eq("user_id", userId).maybeSingle(),
       supabase.from("user_roles").select("role").eq("user_id", userId),
     ]);
 

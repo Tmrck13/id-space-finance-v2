@@ -83,6 +83,11 @@ function PremiumStore() {
               <span className="font-semibold" style={{ color: "#56FF76" }}>{balance === undefined ? "Unavailable" : `${balance.toLocaleString()} IDPoints`}</span>
             </div>
           )}
+          {balances.data && (
+            <p className="mt-2 text-[11px] text-emerald-100/60">
+              Reward: {balances.data.wallet.reward_idpoints.toLocaleString()} IDP · Deposit: {balances.data.wallet.deposit_idpoints.toLocaleString()} IDP
+            </p>
+          )}
         </div>
         {pending && <div role="status" className="mb-4 rounded-xl gold-border p-3 text-sm gold-text">{pending}</div>}
         {user && !balances.data && <p role="status" className="mb-4 text-xs text-emerald-100/70">Menunggu sesi Auth Mainnet tervalidasi · wallet_balances_view. Pembayaran tetap ditahan.</p>}
