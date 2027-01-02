@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
-import { adoptPiWalletSession, assertSessionOrigin, resolveWalletUser } from "./pi-wallet-session";
+import { adoptPiWalletSession, assertSessionOrigin, resolveWalletUser, resolvePiBridgeSession } from "./pi-wallet-session";
 
 const origin = "https://mainnet-test.example";
 const session = { access_token: `test.${btoa(JSON.stringify({ iss: `${origin}/auth/v1` }))}.test`, refresh_token: "synthetic-refresh" };
@@ -9,6 +9,8 @@ function setup(piUid = "pi-member") {
   const profile = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn().mockResolvedValue({ data: { id: "auth-member", pi_uid: piUid }, error: null }) };
   const auth = {
     getUser: vi.fn().mockResolvedValue({ data: { user: { id: "auth-member" } }, error: null }),
+    getSession: vi.fn().mockResolvedValue({ data: { session: { user: { id: "auth-member" } } }, error: null }),
+    verifyOtp: vi.fn().mockResolvedValue({ data: { session: {} }, error: null }),
     setSession: vi.fn().mockResolvedValue({ error: null }), signOut: vi.fn().mockResolvedValue({ error: null }),
   };
   const from = vi.fn().mockReturnValue(profile);
@@ -16,6 +18,27 @@ function setup(piUid = "pi-member") {
 }
 
 describe("Pi wallet Auth session", () => {
+  it("reuses a matching Mainnet session without requiring bridge OTP", async () => {
+    const { client, auth } = setup();
+    await resolvePiBridgeSession(client, "pi-member");
+    expect(auth.verifyOtp).not.toHaveBeenCalled();
+    expect(auth.signOut).not.toHaveBeenCalled();
+  });
+  it("clears a stale Pi account before adopting and checking the bridge session", async () => {
+    const { client, auth, profile } = setup();
+    profile.single.mockResolvedValueOnce({ data: { id: "auth-member", pi_uid: "old-pi" }, error: null });
+    await resolvePiBridgeSession(client, "pi-member", "synthetic-otp");
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(auth.verifyOtp).toHaveBeenCalledWith({ type: "magiclink", token_hash: "synthetic-otp" });
+    expect(auth.signOut.mock.invocationCallOrder[0]).toBeLessThan(auth.verifyOtp.mock.invocationCallOrder[0]!);
+    expect(auth.getUser).toHaveBeenCalledTimes(2);
+  });
+  it("clears a mismatched session even when no bridge credential is available", async () => {
+    const { client, auth } = setup("old-pi");
+    await expect(resolvePiBridgeSession(client, "pi-member")).rejects.toThrow("belum menyediakan");
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(auth.verifyOtp).not.toHaveBeenCalled();
+  });
   it("adopts a backend-issued matching session and verifies its Pi owner", async () => {
     const { client, auth, profile } = setup();
     await adoptPiWalletSession(client, origin, "pi-member", session);

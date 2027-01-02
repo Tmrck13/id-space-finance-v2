@@ -15,6 +15,8 @@
 - [x] Update five reputation tiers and interval percentage using verified IDPoints; Legend remains evaluation-gated. Threshold tests passed.
 - [x] Add owned Mainnet wallet address loading, account metadata save and UUID cache; mocked browser checks passed without database writes.
 - [x] Enable PNG download/share and payload-copy fallback plus local gallery decoding; 49 tests and desktop/mobile navigation checks passed.
-- [ ] Connect Pi address RPC and owned Mainnet balance view without schema changes.
-- [ ] Add fail-soft U2A pending handling and best-effort owned diagnostic event logging.
-- [ ] Synchronize My Wallet / Premium Store view reads; preserve check-in freeze and validate tests/browser.
+- [x] Connect Pi address RPC and owned Mainnet balance view without schema changes; mocked browser address save verified.
+- [x] Add fail-soft U2A pending handling; no client diagnostic INSERT because Mainnet RLS only permits created/submitted with an owned transaction_id.
+- [x] Synchronize My Wallet / Premium Store with separate reward/deposit view fields; preserve check-in freeze; mocked browser checks passed.
+
+- [ ] Full managed-environment Mainnet rebinding remains platform-owned; .env still names Lovable Cloud. Pi Auth, wallet/top-up and MCP use isolated explicit Mainnet config without fallback.

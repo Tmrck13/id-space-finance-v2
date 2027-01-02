@@ -4,9 +4,8 @@ import {
 } from "react";
 import { toast } from "sonner";
 import type { PiAdsApi } from "./piAds";
-import { adoptPiWalletSession, resolveWalletUser } from "./pi-wallet-session";
+import { resolvePiBridgeSession } from "./pi-wallet-session";
 import { getPiMainnetClient } from "./pi-mainnet-client";
-import { PI_TOPUP_ORIGIN } from "./pi-topup";
 
 type PiAuthResult = {
   accessToken: string;
@@ -119,26 +118,7 @@ async function tryBridgeAuth(
   const verifiedUser: PiUser = { uid: data.piUid, username: data.username || "" };
 
   const supabase = await getPiMainnetClient();
-
-  const existing = await supabase.auth.getSession();
-  if (!existing.data.session?.user?.id) {
-    if (!data.tokenHash) {
-      throw new Error("Bridge returned no tokenHash");
-    }
-    const verified = await supabase.auth.verifyOtp({
-      type: "magiclink",
-      token_hash: data.tokenHash,
-    });
-    if (verified.error || !verified.data?.session) {
-      throw new Error(verified.error?.message || "Supabase verifyOtp failed");
-    }
-  }
-
-  await supabase.auth.getSession();
-
-  try {
-    await resolveWalletUser(supabase, verifiedUser.uid);
-  } catch { /* trigger handle_new_user menangani wallet */ }
+  await resolvePiBridgeSession(supabase, verifiedUser.uid, data.tokenHash);
 
   return { user: verifiedUser, walletError: null };
 }
@@ -147,48 +127,9 @@ async function validateOnBackend(
   accessToken: string,
   claimedUid?: string,
 ): Promise<{ user: PiUser; walletError: string | null }> {
-  try {
-    return await tryBridgeAuth(accessToken, claimedUid);
-  } catch (bridgeErr) {
-    const res = await fetch("/api/auth/pi", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accessToken }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      user?: PiUser;
-      session?: { access_token: string; refresh_token: string } | null;
-      error?: string;
-    };
-    if (!res.ok || !data.ok || !data.user) {
-      throw bridgeErr;
-    }
-    let walletError: string | null =
-      bridgeErr instanceof Error ? bridgeErr.message : "Bridge unavailable";
-    try {
-      const supabase = await getPiMainnetClient();
-      try {
-        await resolveWalletUser(supabase, data.user.uid);
-        walletError = null;
-      } catch (existingSessionError) {
-        if (data.session?.access_token && data.session.refresh_token) {
-          await adoptPiWalletSession(
-            supabase,
-            PI_TOPUP_ORIGIN,
-            data.user.uid,
-            data.session,
-          );
-          walletError = null;
-        } else {
-          throw existingSessionError;
-        }
-      }
-    } catch (err) {
-      walletError = err instanceof Error ? err.message : walletError;
-    }
-    return { user: data.user, walletError };
-  }
+  // Never fall back to the hosting backend: only the Mainnet bridge may
+  // validate Pi identity and issue a matching Auth session.
+  return tryBridgeAuth(accessToken, claimedUid);
 }
 
 export function PiAuthProvider({ children }: { children: ReactNode }) {

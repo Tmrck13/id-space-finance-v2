@@ -26,6 +26,31 @@ export async function resolveWalletUser(client: SupabaseClient<Database>, piUid?
   return data.user.id;
 }
 
+/** Reuse only a matching session; discard stale accounts before bridge OTP adoption. */
+export async function resolvePiBridgeSession(
+  client: SupabaseClient<Database>, piUid: string, tokenHash?: string,
+): Promise<void> {
+  const existing = await client.auth.getSession();
+  if (existing.data.session?.user?.id) {
+    try {
+      await resolveWalletUser(client, piUid);
+      return;
+    } catch {
+      const signedOut = await client.auth.signOut({ scope: "local" });
+      if (signedOut.error) throw new Error("Sesi akun lama belum dapat dihapus.");
+    }
+  }
+  if (!tokenHash) throw new Error("Bridge Mainnet belum menyediakan sesi Auth yang cocok.");
+  const verified = await client.auth.verifyOtp({ type: "magiclink", token_hash: tokenHash });
+  if (verified.error || !verified.data.session) throw new Error("Sesi bridge Mainnet belum terverifikasi.");
+  try {
+    await resolveWalletUser(client, piUid);
+  } catch (error) {
+    await client.auth.signOut({ scope: "local" });
+    throw error;
+  }
+}
+
 /** Accept only a server-issued session for this client; never forward it across projects. */
 export async function adoptPiWalletSession(
   client: SupabaseClient<Database>, backendUrl: string, piUid: string,

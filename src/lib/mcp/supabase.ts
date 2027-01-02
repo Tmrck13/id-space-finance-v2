@@ -1,6 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 import type { ToolContext } from "@lovable.dev/mcp-js";
 import { PI_TOPUP_ORIGIN } from "../pi-topup";
+import { mainnetFetch } from "../pi-mainnet-client";
+import { assertSessionOrigin } from "../pi-wallet-session";
+import { mainnetPublicConfig } from "../pi-mainnet-config";
 
 type RuntimeGlobals = typeof globalThis & {
   Deno?: { env?: { get?: (name: string) => string | undefined } };
@@ -25,16 +28,14 @@ function supabaseProjectUrl(): string {
 }
 
 function supabasePublishableKey(): string {
-  const key = configuredEnv(["MAINNET_SUPABASE_PUBLISHABLE_KEY"]);
-  if (!key?.startsWith("sb_publishable_")) {
-    throw new Error("MAINNET_SUPABASE_PUBLISHABLE_KEY is required and must be a Publishable Key");
-  }
-  return key;
+  return mainnetPublicConfig(configuredEnv(["MAINNET_SUPABASE_PUBLISHABLE_KEY"])).publishableKey;
 }
 
 /** No caller identity — RLS runs as `anon`. Public data only. */
 export function supabaseAnon() {
-  return createClient(supabaseProjectUrl(), supabasePublishableKey(), {
+  const key = supabasePublishableKey();
+  return createClient(supabaseProjectUrl(), key, {
+    global: { fetch: mainnetFetch(key) },
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
@@ -43,8 +44,10 @@ export function supabaseAnon() {
 export function supabaseForUser(ctx: ToolContext) {
   const token = ctx.getToken();
   if (!token) throw new Error("supabaseForUser requires a verified OAuth token");
-  return createClient(supabaseProjectUrl(), supabasePublishableKey(), {
-    global: { headers: { Authorization: `Bearer ${token}` } },
+  assertSessionOrigin(token, PI_TOPUP_ORIGIN);
+  const key = supabasePublishableKey();
+  return createClient(supabaseProjectUrl(), key, {
+    global: { fetch: mainnetFetch(key), headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }
