@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reputationProgress, REPUTATION_TIERS } from "./membership-progression";
+import { isReputationTierActive, reputationProgress, REPUTATION_TIERS } from "./membership-progression";
 import { selectPiAddress, validPiAddress, walletAddressCacheKey } from "./pi-wallet-address";
 
 describe("Reputation from verified IDPoints", () => {
@@ -20,6 +20,21 @@ describe("Reputation from verified IDPoints", () => {
     expect(REPUTATION_TIERS.map(tier => tier.name)).toEqual(["Explorer","Pioneer","Builder","Visionary","Legend"]);
   });
 });
+describe("Membership tier availability", () => {
+  it("opens Explorer for an authenticated account while verified balances are unavailable", () => {
+    expect(isReputationTierActive({ authenticated: true, ready: false, index: 0, current: 0 })).toBe(true);
+  });
+  it("keeps Explorer locked for a guest", () => {
+    expect(isReputationTierActive({ authenticated: false, ready: false, index: 0, current: 0 })).toBe(false);
+  });
+  it.each([1, 2, 3, 4])("keeps tier index %i locked while verified balances are unavailable", (index) => {
+    expect(isReputationTierActive({ authenticated: true, ready: false, index, current: 0 })).toBe(false);
+  });
+  it("preserves earned tiers when verified balances are ready", () => {
+    expect(isReputationTierActive({ authenticated: true, ready: true, index: 1, current: 1 })).toBe(true);
+  });
+});
+
 describe("Pi wallet address", () => {
   const address = `G${"A".repeat(55)}`;
   it("requires G, exactly 56 characters and Stellar base32 alphabet", () => {

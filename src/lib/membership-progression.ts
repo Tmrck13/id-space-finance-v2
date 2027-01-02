@@ -6,6 +6,23 @@ export const REPUTATION_TIERS = [
   { name: "Legend", threshold: 50000 },
 ] as const;
 
+/** Explorer is the base tier for an authenticated account, even before verified balances load. */
+export function isReputationTierActive({
+  authenticated,
+  ready,
+  index,
+  current,
+}: {
+  authenticated: boolean;
+  ready: boolean;
+  index: number;
+  current: number;
+}): boolean {
+  if (!authenticated) return false;
+  if (index === 0) return true;
+  return ready && index <= current;
+}
+
 /** Presentation only: never changes membership, points or permissions. */
 export function reputationProgress(points: number, legendEvaluated = false) {
   const value = Number.isFinite(points) ? Math.max(0, points) : 0;

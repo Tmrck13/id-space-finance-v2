@@ -16,7 +16,7 @@ import {
   writeGuestAvatarAndNotify,
 } from "@/lib/avatar-sync";
 import defaultAvatar from "@/assets/avatar.jpg";
-import { REPUTATION_TIERS, reputationProgress } from "@/lib/membership-progression";
+import { isReputationTierActive, REPUTATION_TIERS, reputationProgress } from "@/lib/membership-progression";
 import { PiWalletAddress } from "@/components/idspace/pi-wallet-address";
 import { MemberCardDialog, MemberScannerDialog } from "@/components/idspace/member-card";
 import { memberPayload } from "@/lib/member-card";
@@ -532,7 +532,7 @@ function ProfilePage() {
       case "card":
         return <IslamicCard user={user} balance={balance} onBack={() => setSection("overview")} />;
       case "membership":
-        return <MembershipSection user={user} balance={balance} ready={reputationReady} onBack={() => setSection("overview")} />;
+        return <MembershipSection user={user} balance={balance} ready={reputationReady} authenticated={account.signedIn || piAuthed} onBack={() => setSection("overview")} />;
       case "wallet":
         return <WalletSection user={user} balance={balance} onBack={() => setSection("overview")} />;
       case "security":
@@ -951,7 +951,7 @@ function IslamicCard({ user, balance, onBack }: { user: UserProfileView; balance
 }
 
 /* ---- Membership Section ---- */
-function MembershipSection({ user, balance, ready, onBack }: { user: UserProfileView; balance: number; ready: boolean; onBack: () => void }) {
+function MembershipSection({ user, balance, ready, authenticated, onBack }: { user: UserProfileView; balance: number; ready: boolean; authenticated: boolean; onBack: () => void }) {
   const { t } = useSettings();
   const growth = reputationProgress(ready ? balance : 0);
   return (
@@ -991,7 +991,7 @@ function MembershipSection({ user, balance, ready, onBack }: { user: UserProfile
         <SectionTitle icon={<Crown className="h-4 w-4" />} title="Membership Tiers" />
         <div className="space-y-2">
           {REPUTATION_TIERS.map((tier, i) => {
-            const active = ready && i <= growth.current;
+            const active = isReputationTierActive({ authenticated, ready, index: i, current: growth.current });
             return (
               <div key={tier.name} className="flex min-w-0 items-center gap-3 rounded-xl gold-border bg-black/20 p-3">
                 {active ? <Check className="h-4 w-4 shrink-0 text-emerald-300" /> : <Lock className="h-4 w-4 shrink-0 text-emerald-100/40" />}
