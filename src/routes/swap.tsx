@@ -121,7 +121,7 @@ function SwapPage() {
           <div className="text-[11px] tracking-[.4em] gold-text uppercase">IDPI • Swap</div>
           <h1 className="mt-1 font-display text-3xl gold-shimmer">Swap Center</h1>
           <p className="mt-2 text-xs text-emerald-100/60">
-            IDPoints is the in-app currency. Fixed rate: <span className="gold-text">9 IDPoints = Rp1</span>
+            IDPoints is the in-app currency for internal ecosystem utilities and bookkeeping.
           </p>
         </div>
 
