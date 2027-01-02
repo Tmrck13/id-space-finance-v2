@@ -5,7 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
  *
  * Configurable 7-day daily check-in reward table.
  * Values can be overridden via env vars (comma-separated), otherwise
- * fall back to the documented IDPI cycle totalling 9,000 IDPoints ≈ Rp1,000.
+ * fall back to the documented IDPI cycle totalling 9,000 IDPoints.
  */
 export const Route = createFileRoute("/api/public/rewards-config")({
   server: {
@@ -23,7 +23,6 @@ export const Route = createFileRoute("/api/public/rewards-config")({
         return Response.json({
           ok: true,
           currency: "IDPoints",
-          idpointsPerIdr: 9,
           cycleDays: 7,
           rewards: table,
           total: table.reduce((a, b) => a + b, 0),
